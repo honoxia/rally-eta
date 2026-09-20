@@ -9,6 +9,7 @@ import streamlit as st
 
 from shared.config import SURFACE_TYPES, get_db_path
 from shared.services import get_prediction_service
+from shared.race_selection import retain_widgets
 from shared.ui_components import (
     format_confidence_label,
     format_surface_label,
@@ -27,6 +28,8 @@ from src.scraper.tosfed_sonuc_scraper import ResultsNotPublishedError
 MAX_REFERENCE_STAGES = 6
 
 
+@retain_widgets('operation_view', 'operation_url', 'operation_target_stage', 'operation_driver',
+                'operation_surface', 'operation_selected_method', 'operation_rationale')
 def render():
     view = st.radio('Görünüm', ['Canlı Yarış', 'Tek Pilot / Karar'], horizontal=True, key='operation_view')
     if view == 'Canlı Yarış':

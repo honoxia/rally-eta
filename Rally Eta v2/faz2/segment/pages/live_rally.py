@@ -11,6 +11,7 @@ import streamlit as st
 from shared.config import get_db_path, get_model_path
 from shared.services import get_prediction_service
 from shared.ui_components import render_page_header
+from shared.race_selection import race_picker, retain_widgets
 from src.prediction.live_rally import calculate_rally_tables
 from src.scraper.tosfed_sonuc_scraper import TOSFEDSonucScraper
 
@@ -21,32 +22,28 @@ REFRESH_SECONDS = 60
 def render():
     render_page_header(
         'Canlı Yarış',
-        'Yarış ilerledikçe tüm pilotların hesapları güncellenir. Görmek istediğiniz etabı seçin.',
-        badge='Otomatik Takip', eyebrow='Operasyon Modu',
+        'Yarışı seçin, tüm pilotların derecelerini ve hesaplarını etap bazında görün.',
+        badge='Yarış Takibi', eyebrow='Operasyon Modu',
     )
-    url = st.text_input('TOSFED Sonuç URL’si', key='race_watch_input',
-                        placeholder='https://www.tosfedsonuc.org.tr/yaris/224/ralli_etap_sonuclari/')
-    start = st.button('Yarışı Takip Et', type='primary', key='race_watch_start')
+    url = race_picker('race_picker', 'race_watch_input',
+                      st.session_state.get('race_watch_url') or st.session_state.get('selected_race_url', ''))
+    start = st.button('Yarışı aç / verileri getir', type='primary', key='race_watch_start')
     if start:
         if not url.strip():
             st.error('Yarış sonuç URL’sini girin.')
         else:
-            if st.session_state.get('race_watch_url') != url.strip():
-                for key in ('race_watch_snapshot', 'race_watch_tables', 'race_watch_fingerprint',
-                            'race_watch_updated', 'race_watch_stage', 'race_watch_error'):
-                    st.session_state.pop(key, None)
-            st.session_state['race_watch_url'] = url.strip()
-            st.session_state['race_watch_attempt'] = 0
-            st.session_state['race_watch_enabled'] = True
+            _refresh_race(force=True, source_url=url.strip())
     if not st.session_state.get('race_watch_url'):
-        st.info('Yarış bağlantısını girip takibi başlatın. Pilotları tek tek seçmeniz gerekmez.')
+        if st.session_state.get('race_watch_error'):
+            st.warning(st.session_state['race_watch_error'])
+        st.info('TOSFED listesinden yarışı seçip verileri getirin. Pilotları tek tek seçmeniz gerekmez.')
         return
     if url.strip() != st.session_state['race_watch_url']:
-        st.warning('Takip mevcut yarışta sürüyor. Yeni URL için Yarışı Takip Et’e basın.')
+        st.warning('Aşağıda önceki yarışın verileri korunuyor. Yeni seçim için Yarışı aç / verileri getir’e basın.')
     _render_live_content()
 
 
-def _refresh_race(force=False):
+def _refresh_race(force=False, source_url=None):
     now = time.monotonic()
     if not force and now - st.session_state.get('race_watch_attempt', 0) < REFRESH_SECONDS:
         return
@@ -55,7 +52,8 @@ def _refresh_race(force=False):
         with st.spinner('Etap sonuçları kontrol ediliyor; tüm pilotların hesapları güncelleniyor...'):
             scraper = TOSFEDSonucScraper()
             try:
-                snapshot = scraper.fetch_live_snapshot(st.session_state['race_watch_url'])
+                target_url = source_url or st.session_state['race_watch_url']
+                snapshot = scraper.fetch_live_snapshot(target_url)
             finally:
                 scraper.session.close()
             model = get_model_path()
@@ -63,12 +61,20 @@ def _refresh_race(force=False):
                 [snapshot, get_db_path(), model.stat().st_mtime_ns if model.exists() else 0],
                 sort_keys=True, ensure_ascii=False,
             ).encode()).hexdigest()
+            changed_race = st.session_state.get('race_watch_url') != target_url
             if fingerprint != st.session_state.get('race_watch_fingerprint'):
                 service = get_prediction_service() if snapshot.get('stages') else None
                 tables = calculate_rally_tables(snapshot, service)
                 st.session_state['race_watch_tables'] = tables
                 st.session_state['race_watch_snapshot'] = snapshot
                 st.session_state['race_watch_fingerprint'] = fingerprint
+            st.session_state['race_watch_url'] = target_url
+            if changed_race:
+                st.session_state['race_watch_enabled'] = False
+                st.session_state.pop('race_watch_stage', None)
+                saved = st.session_state.setdefault('race_ui_values', {})
+                saved['race_watch_enabled'] = False
+                saved.pop('race_watch_stage', None)
             st.session_state['race_watch_updated'] = datetime.now().strftime('%H:%M:%S')
             st.session_state.pop('race_watch_error', None)
     except Exception as exc:
@@ -76,9 +82,10 @@ def _refresh_race(force=False):
 
 
 @st.fragment(run_every='30s')
+@retain_widgets('race_watch_enabled', 'race_watch_stage')
 def _render_live_content():
     controls = st.columns([2, 1])
-    enabled = controls[0].toggle('Otomatik güncelle (60 saniye)', value=True, key='race_watch_enabled')
+    enabled = controls[0].toggle('Otomatik güncelle (isteğe bağlı, 60 saniye)', value=False, key='race_watch_enabled')
     refresh = controls[1].button('Şimdi Yenile', key='race_watch_refresh', use_container_width=True)
     if refresh or enabled:
         _refresh_race(force=refresh)
@@ -89,7 +96,8 @@ def _render_live_content():
     updated = st.session_state.get('race_watch_updated')
     if updated:
         st.caption(f'Son başarılı kontrol: {updated} · Takip {"açık" if enabled else "duraklatıldı"}.')
-    st.caption('Otomatik takip bu sayfa açıkken çalışır. Yeni veya düzeltilen dereceler tüm etapların hesabına yansır.')
+    st.caption('Otomatik güncelleme kapalıyken veriler sabit kalır. Şimdi Yenile’ye basarsanız güncellenir. '
+               'Otomatik takibi kendiniz açarsanız bu sayfa açıkken çalışır.')
     snapshot = st.session_state.get('race_watch_snapshot')
     if not snapshot:
         return

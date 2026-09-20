@@ -55,6 +55,7 @@ initialize_runtime_schema(active_db_path, SCHEMA_RUNTIME_VERSION)
 # ========== SIDEBAR ==========
 PAGE_META = {
     "Operasyon Modu": "Yarış Günü Karar Akışı",
+    "Derece Kontrolu": "WhatsApp / TOSFED Derece Kontrolü",
     "Ana Sayfa": "Kontrol Merkezi",
     "Veri Cek": "Veri Alim Merkezi",
     "KML Yonetimi": "Geometrik Veriler",
@@ -111,6 +112,11 @@ if page == "Operasyon Modu":
     from pages import operations
 
     operations.render()
+
+elif page == "Derece Kontrolu":
+    from pages import timing_check
+
+    timing_check.render()
 
 elif page == "Ana Sayfa":
     from pages import home

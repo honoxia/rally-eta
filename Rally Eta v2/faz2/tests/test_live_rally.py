@@ -108,12 +108,14 @@ class LiveDashboardTests(unittest.TestCase):
             self.assertEqual(app.dataframe[0].value.iloc[0]['Km Bazlı'], '10:00:000')
             calls = service.predict_live_stage.call_count
             self.assertEqual(fetch.call_count, 1)
+            self.assertFalse(app.toggle(key='race_watch_enabled').value)
             app.button(key='race_watch_refresh').click().run()
             self.assertEqual(fetch.call_count, 2)
             self.assertEqual(service.predict_live_stage.call_count, calls)  # Unchanged snapshot.
             changed = fixture()
             changed['stages'][0]['results'][0]['time_str'] = '10:30:000'
             fetch.return_value = changed
+            app.toggle(key='race_watch_enabled').set_value(True).run()
             # Simulate the next timer tick, without any calculate button.
             app.session_state['race_watch_attempt'] = 0
             app.run()
@@ -146,10 +148,56 @@ class LiveDashboardTests(unittest.TestCase):
             self.assertFalse(app.exception)
             self.assertTrue(any('henüz yayımlanmamış' in item.value for item in app.info))
             fetch.return_value = fixture()
+            app.toggle(key='race_watch_enabled').set_value(True).run()
             app.session_state['race_watch_attempt'] = 0
             app.run()
             self.assertFalse(app.exception)
             self.assertEqual(len(app.dataframe[0].value), 3)
+
+    def test_navigation_preserves_selection_and_never_enables_updates(self):
+        app = AppTest.from_string('''import streamlit as st
+page=st.radio('Page',['Race','Timing'],key='page')
+if page=='Race':
+ from pages.operations import render
+ render()
+else: st.write('Timing')
+''')
+        with patch('src.scraper.tosfed_sonuc_scraper.TOSFEDSonucScraper.fetch_live_snapshot', return_value=fixture()) as fetch, patch(
+            'pages.live_rally.get_prediction_service', return_value=None
+        ):
+            app.run()
+            app.text_input(key='race_watch_input').set_value(URL).run()
+            app.button(key='race_watch_start').click().run()
+            app.selectbox(key='race_watch_stage').set_value(2).run()
+            before = app.dataframe[0].value.copy()
+            for _ in range(2):
+                app.radio(key='page').set_value('Timing').run()
+                app.session_state['race_watch_attempt'] = 0
+                app.radio(key='page').set_value('Race').run()
+                self.assertFalse(app.exception)
+                self.assertEqual(app.text_input(key='race_watch_input').value, URL)
+                self.assertEqual(app.selectbox(key='race_watch_stage').value, 2)
+                self.assertFalse(app.toggle(key='race_watch_enabled').value)
+                self.assertTrue(app.dataframe[0].value.equals(before))
+                self.assertEqual(fetch.call_count, 1)
+
+    def test_failed_new_race_keeps_previous_table_and_stage(self):
+        app = AppTest.from_string('from pages.live_rally import render\nrender()')
+        with patch('src.scraper.tosfed_sonuc_scraper.TOSFEDSonucScraper.fetch_live_snapshot', return_value=fixture()) as fetch, patch(
+            'pages.live_rally.get_prediction_service', return_value=None
+        ):
+            app.run(); app.text_input(key='race_watch_input').set_value(URL).run()
+            app.button(key='race_watch_start').click().run()
+            app.selectbox(key='race_watch_stage').set_value(2).run()
+            before = app.dataframe[0].value.copy()
+            app.text_input(key='race_watch_input').set_value(URL.replace('224', '217')).run()
+            self.assertEqual(fetch.call_count, 1)
+            fetch.side_effect = OSError('offline')
+            app.button(key='race_watch_start').click().run()
+            self.assertFalse(app.exception)
+            self.assertEqual(app.session_state['race_watch_url'], URL)
+            self.assertEqual(app.selectbox(key='race_watch_stage').value, 2)
+            self.assertTrue(app.dataframe[0].value.equals(before))
 
 
 if __name__ == '__main__':
