@@ -12,7 +12,7 @@ from urllib.parse import urlparse
 
 from bs4 import BeautifulSoup
 from src.scraper.tosfed_sonuc_scraper import TOSFEDSonucScraper
-from .comparison import collect_messages, compare, normalize_group
+from .comparison import collect_messages, compare, normalize_group, group_stages
 from .safari import read_messages
 
 INTERVAL = 30
@@ -34,11 +34,20 @@ def validated_config(data):
     group = normalize_group(data.get('group', ''))
     if not group or len(group) > 200:
         raise ValueError('WhatsApp grubunun tam adını girin.')
+    stages = group_stages(group)
+    if stages and stage not in stages:
+        raise ValueError(f'Bu WhatsApp grubu ÖE {", ".join(map(str, sorted(stages)))} için. Seçilen ÖE{stage} ile karşılaştırılamaz.')
     since = datetime.fromisoformat(data.get('since', ''))
     if since.tzinfo is not None:
         raise ValueError('Başlangıç saatini Mac’in yerel saatiyle girin.')
-    return dict(url=f'{parsed.scheme}://{parsed.netloc}/yaris/{match[1]}/ralli_etap_sonuclari/',
-                stage=stage, group=group, since=since.isoformat(timespec='minutes'))
+    config = dict(url=f'{parsed.scheme}://{parsed.netloc}/yaris/{match[1]}/ralli_etap_sonuclari/',
+                  stage=stage, group=group, since=since.isoformat(timespec='minutes'))
+    if data.get('until'):
+        until = datetime.fromisoformat(data['until'])
+        if until.tzinfo is not None or until.date() != since.date() or until <= since:
+            raise ValueError('Bitiş saati aynı gün içinde başlangıçtan sonra olmalı.')
+        config['until'] = until.isoformat(timespec='minutes')
+    return config
 
 
 def read_official(config):
@@ -63,6 +72,7 @@ class Watch:
     def __init__(self, storage, reader=read_messages, official_reader=read_official):
         self.storage = Path(storage)
         self.reader, self.official_reader = reader, official_reader
+        self.collector = collect_messages
         self.lock = threading.RLock()
         self.wake = threading.Event()
         self.closed = threading.Event()
@@ -172,9 +182,10 @@ class Watch:
                             identity: record for identity, record in self.records.items()
                             if int(record.get('car', 0)) in allowed
                         }
-                self.records, self.ignored = collect_messages(
+                self.records, self.ignored = self.collector(
                     self.records, messages.get('messages', []), datetime.fromisoformat(config['since']),
-                    valid_cars=valid_cars)
+                    valid_cars=valid_cars,
+                    until=datetime.fromisoformat(config['until']) if config.get('until') else None)
                 if not messages.get('messages'):
                     self.wa_error = 'Okunabilir metin mesajı görünmüyor. Gruptaki derece mesajlarına kaydırın.'
                 elif self.ignored == len(messages['messages']):

@@ -58,7 +58,7 @@ def _refresh_race(force=False, source_url=None):
                 scraper.session.close()
             model = get_model_path()
             fingerprint = hashlib.sha256(json.dumps(
-                [snapshot, get_db_path(), model.stat().st_mtime_ns if model.exists() else 0],
+                ['exclude-super-rally-v1', snapshot, get_db_path(), model.stat().st_mtime_ns if model.exists() else 0],
                 sort_keys=True, ensure_ascii=False,
             ).encode()).hexdigest()
             changed_race = st.session_state.get('race_watch_url') != target_url
@@ -75,6 +75,9 @@ def _refresh_race(force=False, source_url=None):
                 saved = st.session_state.setdefault('race_ui_values', {})
                 saved['race_watch_enabled'] = False
                 saved.pop('race_watch_stage', None)
+                st.session_state['race_watch_retro_ss1'] = False
+                saved['race_watch_retro_ss1'] = False
+                st.session_state.pop('race_watch_retro_cache', None)
             st.session_state['race_watch_updated'] = datetime.now().strftime('%H:%M:%S')
             st.session_state.pop('race_watch_error', None)
     except Exception as exc:
@@ -82,7 +85,7 @@ def _refresh_race(force=False, source_url=None):
 
 
 @st.fragment(run_every='30s')
-@retain_widgets('race_watch_enabled', 'race_watch_stage')
+@retain_widgets('race_watch_enabled', 'race_watch_stage', 'race_watch_retro_ss1')
 def _render_live_content():
     controls = st.columns([2, 1])
     enabled = controls[0].toggle('Otomatik güncelle (isteğe bağlı, 60 saniye)', value=False, key='race_watch_enabled')
@@ -117,6 +120,22 @@ def _render_live_content():
         format_func=lambda number: f"SS{number} · {stage_map[number]['stage_name']}",
     )
     rows = st.session_state.get('race_watch_tables', {}).get(selected, [])
+    retrospective = selected == 1 and st.toggle(
+        'SS1 için sonraki etaplardan geriye dönük hesapla', value=False,
+        key='race_watch_retro_ss1',
+    )
+    if retrospective:
+        fingerprint = ('ss1-retro-v1', st.session_state.get('race_watch_fingerprint'))
+        cached = st.session_state.get('race_watch_retro_cache')
+        if not cached or cached['fingerprint'] != fingerprint:
+            cached = {'fingerprint': fingerprint, 'rows': calculate_rally_tables(
+                snapshot, retrospective_stage1=True).get(1, [])}
+            st.session_state['race_watch_retro_cache'] = cached
+        rows = cached['rows']
+        st.info('Geriye dönük SS1 hesabı açık. Pilotun SS1 sonrasındaki ilk 6 geçerli referans etabı '
+                'km ve yüzde hesabında kullanılır; kullanılan etaplar tabloda gösterilir. '
+                'SS1’de aynı sınıftan gerçek bir finiş gerekir. Süper ralli süreleri dışarıda kalır. '
+                'Sonuçlar resmî derece değildir.')
     if not rows:
         st.info('Yarışmacı listesi bekleniyor. Veriler geldiğinde pilotlar otomatik eklenecek.')
         return
@@ -126,10 +145,11 @@ def _render_live_content():
     metrics[2].metric('Gerçek derece', sum(row['Gerçek Derece'] != '—' for row in rows))
     st.caption(
         'Km ve yüzde hesabı önceki etaplara ve hedef etabın aynı sınıf bestine dayanır. '
-        'İlk etapta önceki referans olmadığı için hesap bekler. Baz Tahmin ML sonucu değildir. '
+        'SS1 için isteğe bağlı geriye dönük hesap sonraki geçerli etapları kullanır. Baz Tahmin ML sonucu değildir. '
+        'R/SR işaretli süper ralli dereceleri ayrı gösterilir; hesaplara ve sınıf bestine katılmaz. '
         'Bu tablo güncel veriye göre yeniden hesaplanır; etap öncesinde sabitlenmiş tahmin veya resmi karar değildir.'
     )
     frame = pd.DataFrame(rows)
     st.dataframe(frame, hide_index=True, use_container_width=True)
     st.download_button('Bu Etabı CSV İndir', frame.to_csv(index=False).encode('utf-8-sig'),
-                       file_name=f"yaris_{snapshot['rally_id']}_ss{selected}.csv", mime='text/csv')
+                       file_name=f"yaris_{snapshot['rally_id']}_ss{selected}{'_geriye_donuk' if retrospective else ''}.csv", mime='text/csv')

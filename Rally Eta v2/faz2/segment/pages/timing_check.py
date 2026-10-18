@@ -13,6 +13,7 @@ from shared.race_selection import race_picker, retain_widgets
 from src.scraper.tosfed_sonuc_scraper import TOSFEDSonucScraper
 from src.timing_watch.server import DEFAULT_URL, Watch
 from src.timing_watch.safari import read_messages
+from src.timing_watch.comparison import collect_messages, group_stages
 
 
 STATUS_LABELS = {
@@ -57,7 +58,7 @@ def fetch_stage_options(url):
     return [{'number': number, 'name': options[number]} for number in sorted(options)]
 
 
-@retain_widgets('timing_group', 'timing_stage', 'timing_date', 'timing_since', 'timing_auto')
+@retain_widgets('timing_group', 'timing_stage', 'timing_date', 'timing_since', 'timing_until', 'timing_auto')
 def render():
     render_page_header(
         'Derece Kontrolü',
@@ -69,7 +70,13 @@ def render():
         return
     watch = get_watch()
     # Refresh the adapter after a code update without discarding cached results.
-    watch.reader = read_messages
+    with watch.lock:
+        watch.reader = read_messages
+        watch.collector = collect_messages
+        # Streamlit keeps the resource (including records) across module reloads.
+        # Refresh its method bindings so the worker uses the updated adapters.
+        watch.cycle = Watch.cycle.__get__(watch, type(watch))
+        watch.configure = Watch.configure.__get__(watch, type(watch))
     config = watch.snapshot()['config'] or {}
     since = datetime.fromisoformat(config['since']) if config else datetime.combine(datetime.now().date(), time())
     url = race_picker('timing_picker', 'timing_url',
@@ -116,13 +123,17 @@ def render():
             columns[0].caption('Etap listesini görmek için önce “Yarışın etaplarını getir” düğmesine basın.')
         date = columns[1].date_input('Mesaj tarihi', value=since.date(), key='timing_date')
         start_time = columns[2].time_input('Bu saatten sonraki mesajlar', value=since.time(), key='timing_since')
-        st.caption('ÖE1/4 gibi ortak gruplarda etap değiştirirken başlangıç saatini yeni etabın başlangıcına alın.')
+        end_time = st.time_input('Bitiş saati (isteğe bağlı)',
+                                value=datetime.fromisoformat(config['until']).time() if config.get('until') else None,
+                                key='timing_until')
+        st.caption('Ortak gruplarda yalnızca seçtiğiniz etabın mesaj aralığını girin. Başlangıç dahil, bitiş hariçtir; bitiş boşsa gün sonuna kadar okunur.')
         automatic = st.checkbox('Otomatik karşılaştırmayı aç (isteğe bağlı)', value=False, key='timing_auto')
         submitted = st.form_submit_button('Takibi başlat / değişiklikleri uygula', type='primary')
     if submitted:
         try:
             watch.configure(dict(url=url, group=group, stage=stage,
-                                 since=datetime.combine(date, start_time).isoformat(timespec='minutes')),
+                                 since=datetime.combine(date, start_time).isoformat(timespec='minutes'),
+                                 until=datetime.combine(date, end_time).isoformat(timespec='minutes') if end_time else None),
                             automatic=automatic)
         except (ValueError, TypeError) as exc:
             st.error(str(exc))
@@ -134,6 +145,8 @@ Geliştirici bölümü görünmüyorsa **İleri Düzey → web geliştiricileri 
 Safari’de seçilen WhatsApp grubu açık ve en altta kalsın. Yalnızca yüklenmiş **metin mesajları** okunur;
 fotoğraflar ve start saatleri derece sayılmaz. Geçmiş mesajlar için ilgili mesajlara kaydırıp
 **Şimdi kontrol et** düğmesine basın, ardından grubun en altına dönün.
+
+`15, 10:01.7`, `2 numara 5:46,5` ve `Stop 35-4.11.7` gibi finiş mesajları okunur.
 
 Aynı araç için farklı dereceler varsa çelişki gösterilir. Düzenlenen mesajlar yeniden görüldüğünde
 güncellenir. Seçili TOSFED etabında bulunmayan araç numaraları hakem hatası kabul edilip alınmaz;
@@ -158,7 +171,10 @@ def _render_status(watch):
         return
     config = state['config']
     st.subheader(state['stage_name'] or f"ÖE{config['stage']}")
-    st.caption(f"{config['group']} · {config['since'].replace('T', ' ')} sonrasındaki mesajlar")
+    interval = f"{config['since'].replace('T', ' ')} — {config['until'][11:]}" if config.get('until') else f"{config['since'].replace('T', ' ')} sonrasındaki mesajlar"
+    st.caption(f"Etkin karşılaştırma: ÖE{config['stage']} · {config['group']} · {interval}")
+    if len(group_stages(config['group'])) > 1 and not config.get('until'):
+        st.warning('Bu grup birden fazla etap için kullanılıyor. Mesajlarda etap bilgisi olmadığından saat aralığıyla ayrılır. Önceki etabı karşılaştırırken bitiş saatini de girin; aksi halde iki etabın dereceleri karışabilir.')
     for label, key in [('WhatsApp', 'wa_error'), ('TOSFED', 'tos_error'), ('Yerel kayıt', 'storage_error')]:
         if state[key]:
             st.warning(f'{label}: {state[key]}')

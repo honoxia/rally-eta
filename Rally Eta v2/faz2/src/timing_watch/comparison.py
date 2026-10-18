@@ -8,6 +8,13 @@ def normalize_group(text):
     return ' '.join(str(text).split())
 
 
+def group_stages(group):
+    """Use only an explicit stage prefix, never arbitrary numbers in a name."""
+    match = re.match(r'^\s*(?:ÖE|OE|SS)\s*-?\s*(\d{1,3}(?:\s*[/\-]\s*\d{1,3})*)(?=\s|$)',
+                     normalize_group(group), re.IGNORECASE)
+    return {int(number) for number in re.findall(r'\d+', match[1])} if match else set()
+
+
 def milliseconds(text):
     match = re.fullmatch(r'(\d{1,3})[:.]([0-5]\d)[:.,](\d{1,3})', text.strip())
     if not match:
@@ -29,7 +36,8 @@ def parse_finish(text):
     # messages.
     text = re.sub(r'(?<=\d);(?=\d{2}[,:]\d{1,3}\s*$)', ':', str(text or '').strip())
     match = re.fullmatch(
-        r'\s*(?:(?:stop|finiş|finis)\s+)?#?(\d{1,3})\s*(?:[,;=]\s*|\s+)'
+        r'\s*(?:(?:stop|finiş|finis)\s+)?#?(\d{1,3})'
+        r'(?:\s*[,;=\-]\s*|\s+(?:(?:numara|numaralı|nolu|no\.?|no\s*lu)\s+)?)'
         r'(\d{1,3}[:.][0-5]\d[:.,]\d{1,3})\s*', text, re.IGNORECASE,
     )
     if not match or int(match[1]) < 1:
@@ -70,8 +78,12 @@ def message_time(metadata):
     return None
 
 
-def collect_messages(existing, messages, since, valid_cars=None):
-    records = dict(existing)
+def collect_messages(existing, messages, since, valid_cars=None, until=None):
+    def in_window(when):
+        return when.date() == since.date() and when >= since and (until is None or when < until)
+
+    records = {key: value for key, value in existing.items()
+               if in_window(datetime.fromisoformat(value['at']))}
     ignored = 0
     allowed = {int(str(car).strip().lstrip('#')) for car in (valid_cars or ())
                if str(car).strip().lstrip('#').isdigit()}
@@ -85,7 +97,7 @@ def collect_messages(existing, messages, since, valid_cars=None):
         # An edited message may stop being a valid finish time. Remove the old
         # reading for the same message ID before validating its new content.
         records.pop(identity, None)
-        if when < since or when.date() != since.date():
+        if not in_window(when):
             continue
         parsed = parse_finish(message.get('text', ''))
         if parsed and allowed and parsed['car'] not in allowed:

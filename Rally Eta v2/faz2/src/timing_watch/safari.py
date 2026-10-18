@@ -4,8 +4,24 @@ import subprocess
 import time
 
 
+# The messages marker can wrap the scroller instead of being the scroller.
+# Locate the scrollable ancestor of an actual message in the selected chat.
+PANEL_JS = r'''const findPanel = () => {
+  const main = document.querySelector('#main');
+  if (!main) return null;
+  let node = main.querySelector('[data-pre-plain-text]');
+  while (node && node !== main) {
+    if (node.clientHeight > 0 && node.scrollHeight > node.clientHeight + 4 &&
+        /auto|scroll/.test(getComputedStyle(node).overflowY)) return node;
+    node = node.parentElement;
+  }
+  return main.querySelector('[data-testid="conversation-panel-messages"]');
+};'''
+
+
 def _read_visible(group):
     javascript = r'''(() => {
+      PANEL_HELPER
       const main = document.querySelector('#main');
       if (!main) return JSON.stringify({error: 'WhatsApp grubunu açın; oturumunuzun açık olduğundan emin olun.'});
       const norm = s => (s || '').replace(/\s+/g, ' ').trim();
@@ -23,12 +39,12 @@ def _read_visible(group):
         return {id: container ? container.getAttribute('data-id') : '',
                 meta: e.getAttribute('data-pre-plain-text'), text};
       });
-      const panel = document.querySelector('[data-testid="conversation-panel-messages"]');
+      const panel = findPanel();
       return JSON.stringify({group: expected, messages,
         scrollTop: panel ? panel.scrollTop : null,
         scrollHeight: panel ? panel.scrollHeight : null,
         clientHeight: panel ? panel.clientHeight : null});
-    })()'''.replace('EXPECTED', json.dumps(group, ensure_ascii=False))
+    })()'''.replace('PANEL_HELPER', PANEL_JS).replace('EXPECTED', json.dumps(group, ensure_ascii=False))
     return _run_javascript(javascript)
 
 
@@ -80,13 +96,14 @@ def read_messages(group):
     merged = {}
     last_signature = None
     stable_top_reads = 0
-    for _ in range(14):
+    for _ in range(60):
         visible = _read_visible(group)
         for message in visible.get('messages', []):
             if message.get('id'):
                 merged[message['id']] = message
         panel_state = (visible.get('scrollTop'), visible.get('scrollHeight'),
-                       visible.get('clientHeight'), len(visible.get('messages', [])))
+                       visible.get('clientHeight'),
+                       tuple(m.get('id') for m in visible.get('messages', [])))
         # A missing panel or two unchanged top windows means there is no more
         # history to load. The chat page remains read-only throughout.
         at_top = visible.get('scrollTop') is not None and visible.get('scrollTop') <= 4
@@ -97,17 +114,20 @@ def read_messages(group):
         elif at_top:
             stable_top_reads = 0
         last_signature = panel_state
+        if visible.get('scrollTop') is None:
+            break
         if at_top:
             # WhatsApp may need one render pass after reaching the top.
             time.sleep(0.55)
         else:
-            _run_javascript('''(() => { const p = document.querySelector('[data-testid="conversation-panel-messages"]');
+            _run_javascript('(() => {' + PANEL_JS + ''' const p = findPanel();
               if (!p) return JSON.stringify({error:'WhatsApp mesaj alanı bulunamadı.'});
-              p.scrollTop = 0; return JSON.stringify({ok:true, top:p.scrollTop}); })()''')
-            time.sleep(0.65)
+              p.scrollTop = Math.max(0, p.scrollTop - Math.max(1, p.clientHeight * 0.8));
+              return JSON.stringify({ok:true, top:p.scrollTop}); })()''')
+            time.sleep(0.35)
     # Do not leave Safari scrolled in the historical section.
     try:
-        _run_javascript('''(() => { const p = document.querySelector('[data-testid="conversation-panel-messages"]');
+        _run_javascript('(() => {' + PANEL_JS + ''' const p = findPanel();
           if (p) p.scrollTop = p.scrollHeight; return JSON.stringify({ok:true}); })()''')
     except RuntimeError:
         pass

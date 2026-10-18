@@ -40,6 +40,42 @@ class ParsingTests(unittest.TestCase):
         self.assertEqual(milliseconds('10:01:7'), milliseconds('10:01.700'))
         self.assertNotEqual(milliseconds('10:01.701'), milliseconds('10:01.7'))
 
+    def test_evofone_stop_messages_with_hyphen(self):
+        for text, car, ms in [('Stop\n35-4.11.7', 35, 251700),
+                              ('Stop\n42-4.07.9', 42, 247900),
+                              ('35 - 4:11,7', 35, 251700)]:
+            with self.subTest(text=text):
+                self.assertEqual(parse_finish(text), {'car': car, 'ms': ms})
+        for text in ['Start\n41 15:52', 'Start\n44-15:54',
+                     'Start\n35-4.11.7', '35-15:52', '35--4.11.7',
+                     'Stop\n35-4.11.7\n42-4.07.9', '35-4.11.7 olabilir']:
+            with self.subTest(text=text):
+                self.assertIsNone(parse_finish(text))
+        records, _ = collect_messages({}, [message('Stop\n35-4.11.7')],
+                                      datetime(2026, 9, 19, 10))
+        result = dict(car_number='#35', time_str='4:11.7', status='OK')
+        self.assertEqual(compare(records, [result])[0]['status'], 'ok')
+
+    def test_numbered_finish_messages_keep_start_times_out(self):
+        for text, car, ms in [('2 numara 5:46,5', 2, 346500),
+                              ('11 numara 5:57,4', 11, 357400),
+                              ('41 numara 7:57,7', 41, 477700),
+                              ('44 numara 10:37,6', 44, 637600),
+                              ('Stop #2 nolu 5:46,500', 2, 346500),
+                              ('2 NO. 5:46.5', 2, 346500)]:
+            with self.subTest(text=text):
+                self.assertEqual(parse_finish(text), {'car': car, 'ms': ms})
+        for text in ['2 nolu 11:30', '11 numara 11:32', '2 numara 11:30 start',
+                     'Start 2 numara 5:46,5', '0 numara 6:59,1',
+                     '2 numara 5:46,5 olabilir', '2 numara 5:46,5\n11 numara 5:57,4']:
+            with self.subTest(text=text):
+                self.assertIsNone(parse_finish(text))
+        records, _ = collect_messages({}, [message('2 numara 5:46,5'),
+            message('2 nolu 11:30', identity='start')], datetime(2026, 9, 19, 10))
+        self.assertEqual(len(records), 1)
+        result = dict(car_number='#2', driver_name='Pilot', time_str='5:44.9', status='OK')
+        self.assertEqual(compare(records, [result])[0]['difference_ms'], 1600)
+
     def test_dates_fail_closed_when_ambiguous(self):
         for date in ['19.09.2026', '9/19/2026', '19/9/2026', '2026-09-19']:
             self.assertEqual(message_time(f'[11:23, {date}] A: '), datetime(2026,9,19,11,23))
@@ -56,6 +92,17 @@ class ParsingTests(unittest.TestCase):
         self.assertEqual(next(iter(records.values()))['ms'],602100)
         records,_=collect_messages(records,[message('Start 15 12:30',identity='new',at='12:30')],since)
         self.assertEqual(records,{})
+
+    def test_shared_group_end_time_excludes_second_stage_and_cached_records(self):
+        messages = [message('15, 3:01.7', identity='ss7', at='10:01'),
+                    message('15, 4:01.7', identity='ss10', at='14:00')]
+        since, until = datetime(2026, 9, 19, 10), datetime(2026, 9, 19, 14)
+        all_records, _ = collect_messages({}, messages, since)
+        self.assertEqual(compare(all_records, [])[0]['status'], 'conflict')
+        records, _ = collect_messages(all_records, messages, since, until=until)
+        self.assertEqual([r['ms'] for r in records.values()], [181700])
+        later, _ = collect_messages({}, messages, until)
+        self.assertEqual([r['ms'] for r in later.values()], [241700])
 
     def test_official_car_allowlist_discards_wrong_steward_number(self):
         records, ignored = collect_messages(
@@ -142,6 +189,30 @@ class WatchTests(unittest.TestCase):
                     'https://user@www.tosfedsonuc.org.tr/yaris/224/ralli_etap_sonuclari/']:
             with self.assertRaises(ValueError): validated_config(dict(CONFIG,url=url))
 
+    def test_group_stage_mismatch_rejected_without_changing_active_watch(self):
+        self.watch.cycle()
+        before = self.watch.snapshot()
+        with self.assertRaisesRegex(ValueError, 'ÖE11'):
+            self.watch.configure(dict(CONFIG, group='ÖE 7-10 Evofone Neticeler', stage=11))
+        self.assertEqual(self.watch.snapshot(), before)
+        for group, numbers in [('ÖE 7-10 Evofone Neticeler', [7, 10]),
+                               ('ÖE9/12 ETİ SSS / Banaz Powerstage Neticeler', [9, 12]),
+                               ('ÖE 8-11 Sektör KYK Yapı Kimyasalları- Neticeler', [8, 11])]:
+            for number in numbers:
+                self.assertEqual(validated_config(dict(CONFIG, group=group, stage=number))['stage'], number)
+
+    def test_end_time_validation_and_separate_stage_window_cache(self):
+        for until in ['2026-09-19T09:00', '2026-09-19T10:00',
+                      '2026-09-20T14:00', '2026-09-19T14:00+03:00']:
+            with self.assertRaises(ValueError):
+                validated_config(dict(CONFIG, until=until))
+        old_path = self.watch.cache_path()
+        self.reader.return_value['messages'] = [message(at='11:23'), message(identity='late', at='14:00')]
+        self.watch.configure(dict(CONFIG, until='2026-09-19T14:00'))
+        self.watch.cycle()
+        self.assertNotEqual(self.watch.cache_path(), old_path)
+        self.assertEqual(len(self.watch.records), 1)
+
     def test_http_dashboard_token_host_and_actions(self):
         server=make_server(self.watch,0)
         thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
@@ -169,6 +240,21 @@ class WatchTests(unittest.TestCase):
             self.assertEqual(run.call_args.args[0],['/usr/bin/osascript','-'])
             self.assertNotIn('shell',run.call_args.kwargs)
             self.assertIn('set lastResult to "{\\"error\\"',run.call_args.kwargs['input'])
+
+    def test_history_reader_keeps_overlapping_middle_windows(self):
+        def window(top, ids):
+            return dict(group=CONFIG['group'], scrollTop=top, scrollHeight=2000,
+                        clientHeight=500, messages=[message(identity=i) for i in ids])
+        windows = [window(800, ['last']), window(400, ['middle', 'last']),
+                   window(0, ['first', 'middle']), window(0, ['first', 'middle']),
+                   window(0, ['first', 'middle'])]
+        with patch('src.timing_watch.safari._read_visible', side_effect=windows), \
+             patch('src.timing_watch.safari._run_javascript') as javascript, \
+             patch('src.timing_watch.safari.time.sleep'):
+            result = read_messages(CONFIG['group'])
+        self.assertEqual({m['id'] for m in result['messages']}, {'first', 'middle', 'last'})
+        self.assertIn('p.scrollTop -', javascript.call_args_list[0].args[0])
+        self.assertIn('p.scrollTop = p.scrollHeight', javascript.call_args_list[-1].args[0])
 
     def test_empty_official_stage_is_valid_but_wrong_stage_is_not(self):
         html='<table><tr><th>ÖE-1 Test - 10km</th></tr></table>'

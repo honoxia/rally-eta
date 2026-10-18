@@ -1,6 +1,7 @@
 """Recalculate every stage and entrant from one consistent rally snapshot."""
 
 from copy import deepcopy
+from src.prediction.result_eligibility import is_reference_result, is_super_rally
 
 from src.prediction.manual_calculator import (
     build_manual_payload_from_rally,
@@ -11,7 +12,7 @@ from src.prediction.manual_calculator import (
 
 
 def finished_seconds(result):
-    if str(result.get('status', 'OK')).upper() not in ('OK', 'FINISHED', ''):
+    if not is_reference_result(result):
         return None
     try:
         return parse_manual_time_input(result.get('time_str', ''))
@@ -19,11 +20,12 @@ def finished_seconds(result):
         return None
 
 
-def calculate_rally_tables(rally_data, prediction_service=None):
+def calculate_rally_tables(rally_data, prediction_service=None, *, retrospective_stage1=False):
     """Return stage -> rows without writing predictions or official decisions.
 
     Roster metadata may come from any stage. Reference times always come from
-    stages before the target; target and future times never enter that average.
+    stages before the target by default. Explicit retrospective SS1 mode uses
+    eligible later results for SS1 only, never the target's own time.
     """
     rally = deepcopy(rally_data)
     roster = {entry['driver_name']: dict(entry) for entry in rally.get('entrants', [])}
@@ -34,21 +36,31 @@ def calculate_rally_tables(rally_data, prediction_service=None):
                 roster[result['driver_name']] = {key: result.get(key, '') for key in
                                                ('driver_name', 'car_number', 'car_class')}
 
+    # Use the selected leg's start list when published. The rally-wide union is
+    # only a fallback for stages without an available start list.
+    stage_rosters = {
+        int(stage['stage_number']):
+            {e['driver_name']: dict(e) for e in stage['entrants']}
+            if 'entrants' in stage else roster
+        for stage in stages
+    }
     # Supply class metadata for entrants still on stage without inventing times.
     for stage in stages:
-        results = stage.get('results', [])
+        entries = stage_rosters[int(stage['stage_number'])]
+        results = [r for r in stage.get('results', []) if r.get('driver_name') in entries]
         names = {row.get('driver_name') for row in results}
         stage['results'] = [
-            row if finished_seconds(row) is not None else {**row, 'time_str': ''}
+            row if finished_seconds(row) is not None else {**row, 'time_str': '', 'time_seconds': None}
             for row in results
-        ] + [{**entry, 'time_str': ''} for name, entry in roster.items() if name not in names]
+        ] + [{**entry, 'time_str': ''} for name, entry in entries.items() if name not in names]
 
     tables = {}
     for original_stage, stage in zip(sorted(rally_data.get('stages', []), key=lambda s: int(s['stage_number'])), stages):
         number = int(stage['stage_number'])
+        retrospective = retrospective_stage1 and number == 1
         actual = {row['driver_name']: row for row in original_stage.get('results', []) if row.get('driver_name')}
         rows = []
-        for name, entrant in sorted(roster.items()):
+        for name, entrant in sorted(stage_rosters[number].items()):
             result = actual.get(name, {})
             seconds = finished_seconds(result)
             row = {
@@ -58,8 +70,12 @@ def calculate_rally_tables(rally_data, prediction_service=None):
                 'Km Bazlı': '—', 'Yüzde Bazlı': '—', 'Baz Tahmin': '—',
                 'Referans': 0, 'Durum': 'Veri bekleniyor', 'Açıklama': '',
             }
+            row['Süper Ralli Derecesi'] = result.get('time_str', '') if is_super_rally(result) else '—'
+            if retrospective:
+                row['Kullanılan Etaplar'] = '—'
             try:
-                payload = build_manual_payload_from_rally(rally, name, number)
+                payload = build_manual_payload_from_rally(
+                    rally, name, number, retrospective_stage1=retrospective)
                 estimate = calculate_manual_stage_estimate(payload['references'], payload['target'], payload['class_name'])
                 row.update({
                     'Km Bazlı': format_manual_time(estimate.km_based_prediction_seconds),
@@ -67,6 +83,10 @@ def calculate_rally_tables(rally_data, prediction_service=None):
                     'Referans': estimate.used_stage_count,
                     'Durum': 'Hesaplandı', 'Açıklama': ' '.join(estimate.warnings),
                 })
+                if retrospective:
+                    row['Durum'] = 'Geriye dönük hesap'
+                    row['Kullanılan Etaplar'] = ', '.join(r.label for r in estimate.reference_details)
+                    row['Açıklama'] = 'SS1, sonraki etap sonuçlarından hesaplandı. ' + row['Açıklama']
             except ValueError as exc:
                 row['Açıklama'] = str(exc)
 
@@ -90,6 +110,12 @@ def calculate_rally_tables(rally_data, prediction_service=None):
                         row['Durum'] = 'Yalnız baz tahmin'
                 except Exception as exc:
                     row['Açıklama'] += f' Baz tahmin kullanılamadı: {exc}'
+            excluded = [int(s['stage_number']) for s in rally_data.get('stages', [])
+                        if (retrospective or int(s['stage_number']) <= number) and any(
+                            r.get('driver_name') == name and is_super_rally(r)
+                            for r in s.get('results', []))]
+            if excluded:
+                row['Açıklama'] += ' Süper ralli dereceleri hesap dışında: ' + ', '.join(f'SS{n}' for n in excluded) + '.'
             rows.append(row)
         tables[number] = rows
     return tables

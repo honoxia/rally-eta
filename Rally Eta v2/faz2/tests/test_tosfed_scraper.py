@@ -31,6 +31,56 @@ class TosfedScraperTests(unittest.TestCase):
     def setUp(self):
         self.scraper = TOSFEDSonucScraper()
 
+    def test_combined_crew_column_and_leg_specific_start_lists(self):
+        def startlist(entries):
+            return '<table><tr><th>Sıra</th><th>No</th><th>Yarışmacı</th><th>Pilot / Co-Pilot</th><th>Uyruk</th><th>Otomobil</th><th>S/K</th></tr>' + ''.join(
+                f'<tr><td>{i}</td><td>{number}</td><td>Team</td><td><ul><li><img/> {name}</li><li>Co {name}</li></ul></td><td>TUR</td><td>Car</td><td>K3</td></tr>'
+                for i, (number, name) in enumerate(entries, 1)) + '</table>'
+        day1 = startlist([(37, 'Pilot A'), (38, 'Pilot B')])
+        day2 = startlist([(37, 'Pilot A'), (38, 'Pilot B'), (41, 'Pilot Later'), (41, 'Pilot Later')])
+        from src.neticeler.startlist_parser import StartlistParser
+        parser = StartlistParser()
+        crew = parser._parse_startlist_table(BeautifulSoup(day1, 'html.parser'))
+        parser.session.close()
+        self.assertEqual([e['driver_name'] for e in crew], ['Pilot A', 'Pilot B'])
+        self.assertEqual(crew[0]['co_driver_name'], 'Co Pilot A')
+        html = page(ROW) + '<a id="et1">1</a><a id="et3">3</a>' + (
+            '<a href="/yaris/224/1/startlist_ralli_gun1_print/">Day 1</a>'
+            '<a href="/yaris/224/3/startlist_ralli_gun2_print/">Day 2</a>')
+        with patch.object(self.scraper.session, 'get', side_effect=[response(html), response(day1), response(day2)]), patch(
+            'src.scraper.tosfed_sonuc_scraper.requests.get', return_value=response(page(ROW).replace('ÖE-1', 'ÖE-3'))):
+            data = self.scraper.fetch_live_snapshot(URL)
+        self.assertNotIn('roster_warning', data)
+        self.assertEqual([e['car_number'] for e in data['stages'][0]['entrants']], [37, 38])
+        self.assertEqual([e['car_number'] for e in data['stages'][1]['entrants']], [37, 38, 41])
+
+    def test_unavailable_later_leg_does_not_reuse_first_leg_roster(self):
+        html = page(ROW) + ('<a id="et1">1</a><a id="et3">3</a>'
+            '<a href="/yaris/224/1/startlist_ralli_gun1_print/">Day 1</a>'
+            '<a href="/yaris/224/3/startlist_ralli_gun2_print/">Day 2</a>')
+        starters = '<table><tr><th>No</th><th>Pilot</th><th>Co-Pilot</th><th>Uyruk</th><th>Otomobil</th><th>S/K</th></tr>' + (
+            '<tr><td>37</td><td>Pilot A</td><td>Co</td><td>TUR</td><td>Car</td><td>K3</td></tr>'
+            '<tr><td>38</td><td>Pilot B</td><td>Co</td><td>TUR</td><td>Car</td><td>K3</td></tr></table>')
+        with patch.object(self.scraper.session, 'get', side_effect=[response(html), response(starters), requests.ConnectionError()]), patch(
+            'src.scraper.tosfed_sonuc_scraper.requests.get', return_value=response(page(ROW).replace('ÖE-1', 'ÖE-3'))):
+            data = self.scraper.fetch_live_snapshot(URL)
+        self.assertEqual(len(data['stages'][0]['entrants']), 2)
+        self.assertNotIn('entrants', data['stages'][1])
+
+    def test_restart_badge_keeps_result_but_marks_it_ineligible(self):
+        for badge in ('R', 'SR'):
+            html = ROW.replace('<td>37</td>', f'<td><ul><li>#17</li><li><b>{badge}</b></li></ul></td>')
+            soup = BeautifulSoup(page(html), 'html.parser')
+            stage = self.scraper._parse_stage_table(self.scraper._select_results_table(soup))
+            result = stage['results'][0]
+            self.assertEqual(result['car_number'], '#17')
+            self.assertEqual(result['time_str'], '10:12.3')
+            self.assertEqual(result['status'], 'SUPER_RALLY')
+            self.assertTrue(result['is_super_rally'])
+        normal = self.scraper._parse_result_row(BeautifulSoup(ROW, 'html.parser').tr)
+        self.assertEqual(normal['status'], 'OK')
+        self.assertFalse(normal['is_super_rally'])
+
     def test_new_domain_and_results_with_larger_queue(self):
         with patch.object(self.scraper.session, 'get', side_effect=[
             response(page(ROW)), response(page(ROW)), response('', 404),

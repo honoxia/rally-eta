@@ -124,6 +124,22 @@ else: st.write('Tahminler')
         self.watch.cycle(); app.run()
         self.assertEqual(app.metric[1].value, '1')
 
+    def test_shared_group_window_and_stage_mismatch(self):
+        from datetime import time
+        app = AppTest.from_string('from pages.timing_check import render\nrender()').run()
+        app.text_input(key='timing_group').set_value('ÖE 7-10 Evofone Neticeler')
+        app.number_input(key='timing_stage').set_value(7)
+        app.time_input(key='timing_since').set_value(time(10))
+        app.time_input(key='timing_until').set_value(time(14))
+        next(b for b in app.button if b.label.startswith('Takibi başlat')).click().run()
+        self.assert_healthy(app)
+        self.assertEqual(self.watch.config['stage'], 7)
+        self.assertTrue(self.watch.config['until'].endswith('T14:00'))
+        app.number_input(key='timing_stage').set_value(11)
+        next(b for b in app.button if b.label.startswith('Takibi başlat')).click().run()
+        self.assertTrue(any('ÖE11' in error.value for error in app.error))
+        self.assertEqual(self.watch.config['stage'], 7)
+
 
 if __name__ == '__main__':
     unittest.main()

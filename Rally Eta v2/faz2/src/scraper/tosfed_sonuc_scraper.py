@@ -332,7 +332,7 @@ class TOSFEDSonucScraper:
                     if first_cell_text.lower() in ['sıra', 'stage', 'no', 'öe', 'pos']:
                         continue
                     # Skip rows that are clearly not results (e.g. SR headers inside table)
-                    if "SR" in cells[1].get_text(strip=True):
+                    if cells[1].get_text(strip=True).upper() == 'SR':
                          continue
                     data_rows.append(row)
 
@@ -377,11 +377,15 @@ class TOSFEDSonucScraper:
         """Parse a single result row"""
         try:
             cells = row.find_all(['td', 'th'])
-            if len(cells) < 6:
+            if len(cells) < 7:
                 return None
 
             position = cells[0].get_text(strip=True)
             car_number = cells[1].get_text(strip=True)
+            restart = re.fullmatch(r'(#?\d+)\s*(R|SR)', car_number, re.IGNORECASE)
+            is_super_rally = restart is not None
+            if restart:
+                car_number = restart[1]
 
             pilots_text = cells[2].get_text(separator='\n', strip=True)
             pilot_lines = [line.strip() for line in pilots_text.split('\n') if line.strip()]
@@ -406,6 +410,8 @@ class TOSFEDSonucScraper:
             status = "OK"
             if not time_str or time_str.upper() in ['DNF', 'DNS', 'DSQ', 'RET', 'N/A', '—']:
                 status = time_str.upper() if time_str else "DNS"
+            elif is_super_rally:
+                status = 'SUPER_RALLY'
 
             return {
                 'position': position,
@@ -417,7 +423,8 @@ class TOSFEDSonucScraper:
                 'car_model': car_model,
                 'time_str': time_str,
                 'time_diff': time_diff,
-                'status': status
+                'status': status,
+                'is_super_rally': is_super_rally,
             }
 
         except Exception as e:
@@ -454,7 +461,11 @@ class TOSFEDSonucScraper:
             if re.fullmatch(rf'/yaris/{rally_id}/\d+/startlist_ralli_gun\d+_print/', link['href'])
         })
         entrants_by_name = {}
+        leg_rosters = {}
         for startlist_url in startlist_urls:
+            # The path segment identifies the first stage of this leg.
+            leg_start = int(urlparse(startlist_url).path.split('/')[3])
+            leg_rosters[leg_start] = None
             try:
                 start_response = self.session.get(startlist_url, timeout=15)
                 start_response.raise_for_status()
@@ -465,11 +476,16 @@ class TOSFEDSonucScraper:
                     starters = parser._parse_startlist_table(BeautifulSoup(start_response.content, 'html.parser'))
                 finally:
                     parser.session.close()
+                roster = {}
                 for entrant in starters:
                     if entrant.get('driver_name'):
-                        entrants_by_name[entrant['driver_name']] = {
+                        entry = {
                             key: entrant.get(key, '') for key in ('driver_name', 'car_number', 'car_class')
                         }
+                        roster[str(entry['car_number'])] = entry
+                        entrants_by_name[entry['driver_name']] = entry
+                if roster:
+                    leg_rosters[leg_start] = list(roster.values())
             except requests.RequestException:
                 logger.warning('Start list could not be refreshed: %s', startlist_url)
         if not entrants_by_name:
@@ -509,6 +525,9 @@ class TOSFEDSonucScraper:
         with ThreadPoolExecutor(max_workers=3) as pool:
             for stage, entrants in pool.map(fetch_stage, stage_numbers):
                 stage['surface'] = snapshot['surface']
+                leg_start = max((n for n in leg_rosters if n <= stage['stage_number']), default=None)
+                if leg_start is not None and leg_rosters[leg_start] is not None:
+                    stage['entrants'] = leg_rosters[leg_start]
                 snapshot['stages'].append(stage)
                 for entrant in entrants:
                     entrants_by_name[entrant['driver_name']] = entrant

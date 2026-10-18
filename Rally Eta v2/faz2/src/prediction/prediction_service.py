@@ -554,7 +554,12 @@ class PredictionService:
         baseline_result = self._calculate_baseline(driver["driver_id"])
         baseline_ratio = baseline_result["baseline_ratio"]
 
-        previous_stages = [s for s in rally_data.get("stages", []) if int(s.get("stage_number", 0) or 0) < int(predict_stage_num)]
+        from src.prediction.result_eligibility import is_reference_result
+        previous_stages = [
+            {**s, 'results': [dict(r) for r in s.get('results', []) if is_reference_result(r)]}
+            for s in rally_data.get("stages", [])
+            if int(s.get("stage_number", 0) or 0) < int(predict_stage_num)
+        ]
         for stage in previous_stages:
             for result in stage.get("results", []):
                 if not result.get("time_seconds"):

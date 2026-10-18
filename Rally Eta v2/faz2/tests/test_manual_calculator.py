@@ -9,6 +9,42 @@ from src.prediction.manual_calculator import (
 
 
 class ManualCalculatorTests(unittest.TestCase):
+    def test_retrospective_ss1_uses_first_six_later_valid_stages_only(self):
+        from tests.test_live_rally import fixture
+        from copy import deepcopy
+        rally = fixture()
+        for number in range(2, 10):
+            stage = deepcopy(rally['stages'][0])
+            stage.update(stage_number=number, stage_name=f'Etap{number}')
+            rally['stages'].append(stage)
+        # Keep one copy per stage, and exclude SS2 as a super-rally time.
+        rally['stages'] = list({s['stage_number']: s for s in rally['stages']}.values())
+        rally['stages'][1]['results'][0]['status'] = 'SUPER_RALLY'
+        payload = build_manual_payload_from_rally(rally, 'Pilot A', 1, retrospective_stage1=True)
+        self.assertEqual([r['label'] for r in payload['references']],
+                         [f'SS{n}: Etap{n}' for n in range(3, 9)])
+        with self.assertRaisesRegex(ValueError, 'öncesinde'):
+            build_manual_payload_from_rally(rally, 'Pilot A', 1)
+        previous = build_manual_payload_from_rally(rally, 'Pilot A', 4)
+        self.assertEqual(previous, build_manual_payload_from_rally(
+            rally, 'Pilot A', 4, retrospective_stage1=True))
+
+    def test_super_rally_excluded_from_driver_history_and_class_best(self):
+        from tests.test_live_rally import fixture
+        rally = fixture()
+        # An assigned time faster than the real best must never set class pace.
+        for stage in rally['stages'][:2]:
+            stage['results'].append(dict(driver_name='Pilot SR', car_class='K3',
+                                         time_str='01:00:000', status='SUPER_RALLY'))
+        payload = build_manual_payload_from_rally(rally, 'Pilot A', 2)
+        self.assertEqual(payload['references'][0]['best_time'], '10:00:000')
+        self.assertEqual(payload['target']['best_time'], '09:00:000')
+        with self.assertRaisesRegex(ValueError, 'referansı bulunamadı'):
+            build_manual_payload_from_rally(rally, 'Pilot SR', 2)
+        rally['stages'][1]['results'][0]['status'] = 'SUPER_RALLY'
+        with self.assertRaisesRegex(ValueError, 'best derece henüz yok'):
+            build_manual_payload_from_rally(rally, 'Pilot A', 2)
+
     def test_parse_manual_time_input_supports_requested_formats(self):
         self.assertAlmostEqual(parse_manual_time_input("01:10:800"), 70.8)
         self.assertAlmostEqual(parse_manual_time_input("01:30:3"), 90.3)

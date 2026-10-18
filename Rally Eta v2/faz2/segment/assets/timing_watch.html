@@ -11,6 +11,7 @@
 <label>WhatsApp grubunun tam adı<input id="group" required maxlength="200" value="ÖE1/4 PO Maxima Neticeler"></label>
 <label>Etap numarası<input id="stage" type="number" required min="1" max="100" value="1"></label>
 <label>Bu saatten sonraki mesajlar<input id="since" type="datetime-local" required></label>
+<label>Bitiş saati (isteğe bağlı)<input id="until" type="datetime-local"></label>
 </div><p class="hint">ÖE1/4 gibi ortak gruplarda etap değiştirirken başlangıç saatini yeni etabın başlangıcına ayarla. Yalnızca seçilen tarihin mesajları alınır. Safari’de bu grup açık kalmalı.</p>
 <div class="actions"><button class="primary" id="start" type="submit">Takibi başlat / değişiklikleri uygula</button><button id="pause" type="button" disabled>Duraklat</button><button id="refresh" type="button" disabled>Şimdi kontrol et</button><span class="hint">Her 30 saniyede kontrol · Ekran kendiliğinden yenilenir</span></div></form>
 <div id="form-error" class="hint red" role="alert"></div>
@@ -43,7 +44,7 @@ function render(s){
  $('pause').disabled=!s.running; $('refresh').disabled=!s.running;
  $('stage-title').textContent=s.stage_name||(s.config?'ÖE'+s.config.stage+' · '+s.config.group:'Etap seçip takibi başlat');
  $('times').textContent='Son başarılı okuma · WhatsApp '+stamp(s.wa_at)+' · TOSFED '+stamp(s.tos_at);
- if(!hydrated&&s.config){for(const key of ['url','group','stage','since'])$(key).value=s.config[key];hydrated=true}
+ if(!hydrated&&s.config){for(const key of ['url','group','stage','since','until'])$(key).value=s.config[key]||'';hydrated=true}
  const count=k=>s.rows.filter(r=>k.includes(r.status)).length;
  $('ok').textContent=count(['ok']);$('different').textContent=count(['different','conflict']);$('waiting').textContent=count(['tosfed_wait','tosfed_status']);$('wa-wait').textContent=count(['whatsapp_wait']);
  $('rows').replaceChildren();
@@ -57,7 +58,7 @@ function render(s){
 }
 async function api(path,body){const response=await fetch(path,{method:body?'POST':'GET',headers:{'X-Watch-Token':token,'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{}),signal:AbortSignal.timeout(5000)});const data=await response.json();if(!response.ok)throw Error(data.error||'Yerel bağlantı kurulamadı.');return data}
 async function poll(){try{const state=await api('/api/state');lastContact=Date.now();render(state)}catch(e){$('connection').className='pill error';$('connection').textContent='Bağlantı kesildi';$('notices').replaceChildren();notice('Yardımcı programa ulaşılamıyor. Terminal penceresini ve Mac’in uyanık olduğunu kontrol edin. Tablo son okunan değerleri gösteriyor.','error')}}
-$('setup').addEventListener('submit',async e=>{e.preventDefault();$('form-error').textContent='';const data={};for(const key of ['url','group','stage','since'])data[key]=$(key).value;try{await api('/api/start',data);hydrated=true;await poll()}catch(e){$('form-error').textContent=e.message}});
+$('setup').addEventListener('submit',async e=>{e.preventDefault();$('form-error').textContent='';const data={};for(const key of ['url','group','stage','since','until'])data[key]=$(key).value;try{await api('/api/start',data);hydrated=true;await poll()}catch(e){$('form-error').textContent=e.message}});
 for(const action of ['pause','refresh'])$(action).addEventListener('click',async()=>{try{await api('/api/'+action,{});await poll()}catch(e){$('form-error').textContent=e.message}});
 $('problems').addEventListener('change',()=>{if(current)render(current)});
 (async function loop(){await poll();setTimeout(loop,2000)})();

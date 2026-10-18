@@ -29,6 +29,20 @@ Choose an `Etap` to see its actual times, km-based estimates, percentage-based
 estimates and baseline estimates in one table. `Şimdi Yenile` checks immediately;
 the toggle controls optional automatic updates. CSV export contains the selected stage.
 
+R/SR-marked stage results are shown separately as super-rally times and excluded
+from driver references, same-class bests and live baseline momentum. This is a
+per-result filter: unmarked valid results for the same driver remain eligible.
+An R badge identifies a restart row, not independently verified driving time;
+marked rows are conservatively excluded even when the site supplies a numeric time.
+
+For SS1, optionally enable `SS1 için sonraki etaplardan geriye dönük hesapla`.
+This uses up to six of the earliest eligible later stages for km and percentage
+estimates, requiring a real same-class finish in SS1. Super-rally and nonfinish
+times stay excluded. The table identifies retrospective estimates and lists the
+reference stages; the CSV filename includes `geriye_donuk`. The toggle is off by
+default, resets for a new race, and recalculates only the loaded snapshot when
+changed. Other stages continue to use earlier results only.
+
 Unstarted stages and waiting entrants remain visible. Missing references or
 same-class finishes are shown as waiting for data, never as zero times. Baseline
 estimates are not labeled ML. These are rolling estimates using currently known
@@ -140,7 +154,11 @@ yarıştaki tüm etapları `SS1 · ...`, `SS2 · ...` biçiminde listeler; karş
 etabı buradan seçin. Ardından grubun tam adını ve mesajların başlangıç tarih/saatini
 seçip **Takibi başlat** düğmesine basın. ÖE1/4 gibi ortak gruplarda ÖE4'e geçerken
 başlangıç saatini ÖE4'ün başlangıcına alın. Önceki etabın saatini kullanmak iki etabın
-derecelerini karıştırabilir. Saatler Mac'in yerel saatidir;
+derecelerini karıştırabilir. Önceki etabı incelerken **Bitiş saati** alanına sonraki
+etabın mesajlarının başladığı saati girin: başlangıç dahil, bitiş hariç tutulur.
+Bitiş boşsa seçilen günün kalan mesajları alınır. Grup adında açıkça belirtilen
+etaplarla seçim uyuşmazsa (örneğin ÖE7-10 grubuyla ÖE11) takip değişikliği reddedilir;
+mevcut takip korunur. Saatler Mac'in yerel saatidir;
 yalnızca seçilen tarihin mesajları alınır. Otomatik karşılaştırma açıkken kaynaklar
 yaklaşık 30 saniyelik aralıklarla kontrol edilir; ekran kendiliğinden yenilenir. Mac uyanık ve ana
 uygulama çalışır kalmalıdır. **Duraklat** yalnızca derece kontrolünü durdurur;
@@ -148,7 +166,7 @@ yarış tahminlerini etkilemez. Ana uygulama yeniden açıldığında takibi ekr
 başlatın. Safari okuyucusu macOS gerektirir; diğer ekranlar Windows'ta kullanılabilir.
 
 Desteklenen metin örnekleri: `15, 10:01.7`, `Stop 15 10.01,7`, `15 10:01:7`,
-`4, 8;54,0`.
+`4, 8;54,0`, `2 numara 5:46,5`, `2 nolu 5:46,5`, `Stop 35-4.11.7`.
 Start mesajları, saatler, fotoğraflar ve belirsiz tarih biçimleri derece sayılmaz.
 Araç numarası seçili TOSFED etabının start listesinde yoksa hakem gönderimi olarak
 alınmaz. Süreler tam milisaniye olarak karşılaştırılır, tolerans veya yuvarlama

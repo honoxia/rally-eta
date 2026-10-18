@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Any, Mapping, Sequence
+from src.prediction.result_eligibility import is_reference_result
 
 
 METHOD_GAP_WARNING_SECONDS = 5.0
@@ -55,6 +56,8 @@ def build_manual_payload_from_rally(
     driver_name: str,
     target_stage_number: int,
     max_reference_stages: int = 6,
+    *,
+    retrospective_stage1: bool = False,
 ) -> dict[str, Any]:
     """Build manual-calculator inputs from scraped rally results.
 
@@ -95,11 +98,12 @@ def build_manual_payload_from_rally(
             "Sonuç sayfasında sınıftan en az bir finiş olmalı."
         )
 
+    retrospective = retrospective_stage1 and int(target_stage_number) == 1
     references: list[dict[str, Any]] = []
     skipped_stages: list[str] = []
     for stage in stages:
         stage_number = int(stage.get("stage_number") or 0)
-        if stage_number >= int(target_stage_number):
+        if (stage_number <= 1 if retrospective else stage_number >= int(target_stage_number)):
             continue
 
         stage_km = _coerce_optional_km(stage.get("stage_length_km"))
@@ -119,10 +123,12 @@ def build_manual_payload_from_rally(
             }
         )
 
-    references = references[-max(1, int(max_reference_stages)) :]
+    limit = max(1, int(max_reference_stages))
+    references = references[:limit] if retrospective else references[-limit:]
     if not references:
+        direction = 'sonrasında' if retrospective else 'öncesinde'
         raise ValueError(
-            f"{driver_name} için SS{target_stage_number} öncesinde hesapta kullanılabilecek "
+            f"{driver_name} için SS{target_stage_number} {direction} hesapta kullanılabilecek "
             f"tam {class_name} sınıfı referansı bulunamadı."
         )
 
@@ -394,6 +400,8 @@ def _find_driver_raw_class(
 def _find_same_class_best_time(stage: Mapping[str, Any], class_name: str) -> str:
     candidates: list[tuple[float, str]] = []
     for result in stage.get("results") or []:
+        if not is_reference_result(result):
+            continue
         if str(result.get("car_class") or "").strip() != class_name:
             continue
         time_input = str(result.get("time_str") or "").strip()
@@ -407,6 +415,8 @@ def _find_same_class_best_time(stage: Mapping[str, Any], class_name: str) -> str
 
 def _find_driver_time(stage: Mapping[str, Any], driver_name: str) -> str:
     for result in stage.get("results") or []:
+        if not is_reference_result(result):
+            continue
         if str(result.get("driver_name") or "").strip() != driver_name.strip():
             continue
         time_input = str(result.get("time_str") or "").strip()
