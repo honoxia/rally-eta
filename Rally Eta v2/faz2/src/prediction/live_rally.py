@@ -1,6 +1,7 @@
 """Recalculate every stage and entrant from one consistent rally snapshot."""
 
 from copy import deepcopy
+import re
 from src.prediction.result_eligibility import is_reference_result, is_super_rally
 
 from src.prediction.manual_calculator import (
@@ -20,6 +21,28 @@ def finished_seconds(result):
         return None
 
 
+def _car_number_key(value):
+    text = str(value or '').strip()
+    match = re.fullmatch(r'#?(\d+)\s*(?:SR|R)?', text, re.IGNORECASE)
+    return (0, int(match[1]), '') if match else (1, 0, text.casefold())
+
+
+def sort_stage_rows(rows, stage, *, by='start_list'):
+    """Respect published start-list order; use numeric door numbers otherwise."""
+    entries = stage.get('entrants') or []
+    ranks = {_car_number_key(entry.get('car_number')): index
+             for index, entry in enumerate(entries)
+             if _car_number_key(entry.get('car_number'))[0] == 0}
+    names = {entry.get('driver_name'): index for index, entry in enumerate(entries)}
+
+    def key(row):
+        number = _car_number_key(row.get('No'))
+        rank = ranks.get(number, names.get(row.get('Pilot'), len(entries)))
+        return (rank if by == 'start_list' else 0, number, str(row.get('Pilot') or ''))
+
+    return sorted(rows, key=key)
+
+
 def calculate_rally_tables(rally_data, prediction_service=None, *, retrospective_stage1=False):
     """Return stage -> rows without writing predictions or official decisions.
 
@@ -33,8 +56,8 @@ def calculate_rally_tables(rally_data, prediction_service=None, *, retrospective
     for stage in stages:
         for result in stage.get('results', []):
             if result.get('driver_name'):
-                roster[result['driver_name']] = {key: result.get(key, '') for key in
-                                               ('driver_name', 'car_number', 'car_class')}
+                entrant = roster.setdefault(result['driver_name'], {'driver_name': result['driver_name']})
+                entrant.update({key: result[key] for key in ('car_number', 'car_class') if result.get(key)})
 
     # Use the selected leg's start list when published. The rally-wide union is
     # only a fallback for stages without an available start list.
@@ -117,5 +140,5 @@ def calculate_rally_tables(rally_data, prediction_service=None, *, retrospective
             if excluded:
                 row['Açıklama'] += ' Süper ralli dereceleri hesap dışında: ' + ', '.join(f'SS{n}' for n in excluded) + '.'
             rows.append(row)
-        tables[number] = rows
+        tables[number] = sort_stage_rows(rows, stage)
     return tables

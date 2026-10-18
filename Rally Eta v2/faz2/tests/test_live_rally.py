@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 from streamlit.testing.v1 import AppTest
 
 from src.data.master_schema import apply_master_schema
-from src.prediction.live_rally import calculate_rally_tables
+from src.prediction.live_rally import calculate_rally_tables, sort_stage_rows
 from src.prediction.prediction_service import PredictionService
 
 
@@ -35,6 +35,26 @@ def fixture():
 
 
 class LiveCalculationTests(unittest.TestCase):
+    def test_start_order_is_leg_specific_and_door_number_fallback_is_numeric(self):
+        rally = fixture()
+        for entry, number in zip(rally['entrants'], [10, 2, 1]):
+            entry['car_number'] = number
+        rally['stages'][0]['entrants'] = deepcopy(rally['entrants'])
+        rally['stages'][1]['entrants'] = deepcopy(rally['entrants'][::-1])
+        original = deepcopy(rally)
+        tables = calculate_rally_tables(rally)
+        self.assertEqual([r['No'] for r in tables[1]], [10, 2, 1])
+        self.assertEqual([r['No'] for r in tables[2]], [1, 2, 10])
+        self.assertEqual([r['No'] for r in tables[3]], [1, 2, 10])
+        self.assertEqual(rally, original)
+        sorted_rows = sort_stage_rows(tables[1], rally['stages'][0], by='car_number')
+        self.assertEqual([r['No'] for r in sorted_rows], [1, 2, 10])
+        self.assertEqual([r['No'] for r in tables[1]], [10, 2, 1])
+        self.assertEqual(sorted(sorted_rows, key=lambda r: r['Pilot']),
+                         sorted(tables[1], key=lambda r: r['Pilot']))
+        self.assertEqual([r['No'] for r in sort_stage_rows(
+            [{'No': '#10R'}, {'No': '#2'}, {'No': '—'}], {})], ['#2', '#10R', '—'])
+
     def test_retrospective_ss1_requires_opt_in_and_keeps_other_stages_unchanged(self):
         rally = fixture()
         rally['stages'][0]['results'][0]['status'] = 'SUPER_RALLY'
@@ -126,14 +146,16 @@ class LiveCalculationTests(unittest.TestCase):
                 service.predict_live_stage.return_value = {'predicted_time_seconds': 700}
                 original = deepcopy(rally)
                 tables = calculate_rally_tables(rally, service)
+                pilot_rows = {n: next(r for r in rows if r['Pilot'] == 'Pilot A')
+                              for n, rows in tables.items()}
                 self.assertEqual(rally, original)
-                self.assertEqual(tables[1][0]['Gerçek Derece'], '—')
-                self.assertEqual(tables[1][0]['Süper Ralli Derecesi'], '11:00:000')
-                self.assertEqual(tables[2][0]['Referans'], 0)
-                self.assertEqual(tables[2][0]['Baz Tahmin'], '—')
-                self.assertEqual(tables[3][0]['Referans'], 1)
-                self.assertEqual(tables[3][0]['Km Bazlı'], '13:12:000')
-                self.assertIn('Süper ralli dereceleri hesap dışında: SS1', tables[3][0]['Açıklama'])
+                self.assertEqual(pilot_rows[1]['Gerçek Derece'], '—')
+                self.assertEqual(pilot_rows[1]['Süper Ralli Derecesi'], '11:00:000')
+                self.assertEqual(pilot_rows[2]['Referans'], 0)
+                self.assertEqual(pilot_rows[2]['Baz Tahmin'], '—')
+                self.assertEqual(pilot_rows[3]['Referans'], 1)
+                self.assertEqual(pilot_rows[3]['Km Bazlı'], '13:12:000')
+                self.assertIn('Süper ralli dereceleri hesap dışında: SS1', pilot_rows[3]['Açıklama'])
                 for call in service.predict_live_stage.call_args_list:
                     excluded = call.kwargs['rally_data']['stages'][0]['results'][0]
                     self.assertEqual(excluded['time_str'], '')
@@ -181,6 +203,25 @@ class LiveDashboardTests(unittest.TestCase):
         original_path = sys.path[:]
         sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'segment'))
         self.addCleanup(lambda: sys.path.__setitem__(slice(None), original_path))
+
+    def test_sort_selection_reorders_loaded_results_without_refresh(self):
+        rally = fixture()
+        rally['stages'][0]['entrants'] = deepcopy(rally['entrants'][::-1])
+        app = AppTest.from_string('from pages.live_rally import render\nrender()')
+        with patch('src.scraper.tosfed_sonuc_scraper.TOSFEDSonucScraper.fetch_live_snapshot', return_value=rally) as fetch, patch(
+            'pages.live_rally.get_prediction_service', return_value=None):
+            app.run()
+            app.text_input(key='race_watch_input').set_value(URL).run()
+            app.button(key='race_watch_start').click().run()
+            self.assertEqual(app.radio(key='race_watch_sort').value, 'Start listesi')
+            self.assertEqual(list(app.dataframe[0].value['No']), ['3', '2', '1'])
+            app.radio(key='race_watch_sort').set_value('Kapı numarası').run()
+            self.assertFalse(app.exception)
+            self.assertEqual(list(app.dataframe[0].value['No']), ['1', '2', '3'])
+            self.assertEqual(fetch.call_count, 1)
+            self.assertFalse(app.toggle(key='race_watch_enabled').value)
+            app.radio(key='race_watch_sort').set_value('Start listesi').run()
+            self.assertEqual(list(app.dataframe[0].value['No']), ['3', '2', '1'])
 
     def test_ss1_retrospective_toggle_uses_loaded_data_and_preserves_default_tables(self):
         rally = fixture()

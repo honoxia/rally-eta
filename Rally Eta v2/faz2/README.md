@@ -29,6 +29,10 @@ Choose an `Etap` to see its actual times, km-based estimates, percentage-based
 estimates and baseline estimates in one table. `Şimdi Yenile` checks immediately;
 the toggle controls optional automatic updates. CSV export contains the selected stage.
 
+Rows default to the selected leg's published start-list order. Use `Sıralama` to
+switch to numeric door-number order; missing start lists fall back to door numbers.
+Sorting also applies to CSV exports and does not fetch results or recalculate times.
+
 R/SR-marked stage results are shown separately as super-rally times and excluded
 from driver references, same-class bests and live baseline momentum. This is a
 per-result filter: unmarked valid results for the same driver remain eligible.

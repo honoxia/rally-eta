@@ -12,7 +12,7 @@ from shared.config import get_db_path, get_model_path
 from shared.services import get_prediction_service
 from shared.ui_components import render_page_header
 from shared.race_selection import race_picker, retain_widgets
-from src.prediction.live_rally import calculate_rally_tables
+from src.prediction.live_rally import calculate_rally_tables, sort_stage_rows
 from src.scraper.tosfed_sonuc_scraper import TOSFEDSonucScraper
 
 
@@ -85,7 +85,7 @@ def _refresh_race(force=False, source_url=None):
 
 
 @st.fragment(run_every='30s')
-@retain_widgets('race_watch_enabled', 'race_watch_stage', 'race_watch_retro_ss1')
+@retain_widgets('race_watch_enabled', 'race_watch_stage', 'race_watch_retro_ss1', 'race_watch_sort')
 def _render_live_content():
     controls = st.columns([2, 1])
     enabled = controls[0].toggle('Otomatik güncelle (isteğe bağlı, 60 saniye)', value=False, key='race_watch_enabled')
@@ -139,6 +139,12 @@ def _render_live_content():
     if not rows:
         st.info('Yarışmacı listesi bekleniyor. Veriler geldiğinde pilotlar otomatik eklenecek.')
         return
+    order = st.radio('Sıralama', ['Start listesi', 'Kapı numarası'],
+                     horizontal=True, key='race_watch_sort')
+    rows = sort_stage_rows(rows, stage_map[selected],
+                           by='car_number' if order == 'Kapı numarası' else 'start_list')
+    if order == 'Start listesi' and not stage_map[selected].get('entrants'):
+        st.caption('Bu etabın start listesi alınamadığından kapı numarasına göre sıralanıyor.')
     metrics = st.columns(3)
     metrics[0].metric('Yarışmacı', len(rows))
     metrics[1].metric('Hesaplanan', sum(row['Durum'] != 'Veri bekleniyor' for row in rows))
