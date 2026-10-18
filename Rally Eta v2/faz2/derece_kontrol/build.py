@@ -5,6 +5,7 @@ Kullanım:  python build.py   →   Derece Kontrol Kurulum.html
 from html import escape
 from pathlib import Path
 from urllib.parse import quote
+import re
 
 HERE = Path(__file__).resolve().parent
 SOURCE = HERE / 'derece_kontrol.js'
@@ -28,7 +29,7 @@ def bookmarklet(code):
 
 PAGE = '''<!doctype html>
 <html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Derece Kontrol Kurulum</title>
+<title>Derece Kontrol Kurulum v__VERSION__</title>
 <style>
 :root{--bg:#f4f6f8;--card:#fff;--ink:#14212b;--muted:#5d6f7c;--line:#dbe3e9;--accent:#0f5b85;--accent-ink:#fff}
 @media (prefers-color-scheme:dark){:root{--bg:#0f161c;--card:#17212a;--ink:#e3ebf1;--muted:#93a6b4;--line:#2a3a46;--accent:#4aa8de;--accent-ink:#06131c}}
@@ -42,14 +43,14 @@ textarea{width:100%;height:90px;font:12px ui-monospace,Menlo,monospace;border:1p
 button{font:inherit;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:8px;padding:6px 14px;cursor:pointer}
 .muted{color:var(--muted);font-size:14px}
 </style></head><body><main>
-<h1>⏱ Derece Kontrol</h1>
+<h1>⏱ Derece Kontrol <small style="font-size:15px;color:var(--muted)">v__VERSION__</small></h1>
 <p class="lead">TOSFED sonuç sayfasını, start listesi + tüm etap dereceleri + “q” kontrol işaretli tek bir tabloya çevirir.</p>
 
 <div class="card"><h2>1. Yer imini ekle (bir kez)</h2>
 <ol>
 <li>Yer imleri çubuğunu göster: <kbd>⌘</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd> (Windows: <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd>).</li>
 <li>Aşağıdaki düğmeyi tutup yer imleri çubuğuna sürükle:<br>
-<a class="bm" href="__BOOKMARKLET__" onclick="alert('Bu düğmeyi yer imleri çubuğuna sürükleyin. Sonra TOSFED yarış sayfasında tıklayın.');return false;">⏱ Derece Kontrol</a></li>
+<a class="bm" href="__BOOKMARKLET__" onclick="alert('Bu düğmeyi yer imleri çubuğuna sürükleyin. Sonra TOSFED yarış sayfasında tıklayın.');return false;">⏱ Derece Kontrol v__VERSION__</a></li>
 </ol>
 <p class="muted">Sürükleme olmuyorsa (iPad, Safari): herhangi bir sayfayı yer imlerine ekle, sonra o yer imini düzenleyip adresine aşağıdaki kodu yapıştır.</p>
 <textarea id="code" readonly>__BOOKMARKLET_TEXT__</textarea>
@@ -89,10 +90,13 @@ document.getElementById('copy').onclick = async () => {
 
 
 def main():
-    link = bookmarklet(SOURCE.read_text(encoding='utf-8'))
-    html = PAGE.replace('__BOOKMARKLET__', escape(link, quote=True)).replace('__BOOKMARKLET_TEXT__', escape(link))
+    source = SOURCE.read_text(encoding='utf-8')
+    version = re.search(r"const VERSION = '([^']+)'", source)[1]
+    link = bookmarklet(source)
+    html = (PAGE.replace('__BOOKMARKLET__', escape(link, quote=True)).replace('__BOOKMARKLET_TEXT__', escape(link))
+            .replace('__VERSION__', version))
     TARGET.write_text(html, encoding='utf-8')
-    print(f'{TARGET.name} yazıldı ({len(link):,} karakterlik yer imi)')
+    print(f'{TARGET.name} yazıldı – v{version} ({len(link):,} karakterlik yer imi)')
 
 
 if __name__ == '__main__':

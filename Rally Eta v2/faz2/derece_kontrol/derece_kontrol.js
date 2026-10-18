@@ -19,6 +19,8 @@ const BASE = OFFLINE ? '' : `${location.origin}/yaris/${RALLY}/`;
 const KEY = OFFLINE ? `derece-kontrol-yedek:${RALLY}:${SNAP.id}:` : `derece-kontrol:${RALLY}:`;
 const AUTO_SECONDS = 60;
 const FULL_EVERY = 3;
+// Dağıtılan her değişiklikte artırılır; üst çubukta ve yer iminin adında görünür.
+const VERSION = '1.0';
 const BACKUP_WARN_MIN = 30;
 
 // TOSFED etap sayfası kendini her dakika yeniden yüklüyor; o zamanlayıcıları durdur.
@@ -47,7 +49,7 @@ const S = {
   marks: load('marks', {}),       // "etap:araç" -> {wa: ms, q: ms}
   pen: load('pen', {}),           // "gün:araç" -> ms
   manual: load('manual', {}),     // "etap:araç" -> ms | "DNF"  (siteye yedek, elle girilen)
-  ui: Object.assign({day: 1, stage: null, tab: 'stage', only: false, auto: true, lines: 'both'}, load('ui', {})),
+  ui: Object.assign({day: 1, stage: null, tab: 'stage', only: false, auto: true, lines: 'both', panel: true}, load('ui', {})),
   busy: false, errors: [], at: load('at', null), cycle: 0, log: [],
   backupAt: load('backupAt', null), changedAt: null,
 };
@@ -570,6 +572,8 @@ button,input,textarea,select{font:inherit;color:inherit}
 .status{font-size:12px;color:var(--muted);margin-left:auto;text-align:right}.status .err{color:var(--bad-ink)}
 .layout{display:grid;grid-template-columns:minmax(0,1fr) 500px;gap:14px;padding:14px 16px}
 @media (max-width:1250px){.layout{grid-template-columns:1fr}}
+.layout.nopanel{grid-template-columns:1fr}.layout.nopanel .panel{display:none}
+.scroll{transition:none}.panel-head{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}.panel-close{border:1px solid var(--line);background:var(--panel);border-radius:8px;padding:4px 10px;cursor:pointer;color:var(--muted);white-space:nowrap}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:12px}
 .scroll{overflow:auto;max-height:calc(100vh - 110px)}
 table{border-collapse:separate;border-spacing:0;width:100%}
@@ -607,6 +611,7 @@ textarea{width:100%;min-height:76px;border:1px solid var(--line);border-radius:8
 .legend{display:flex;flex-wrap:wrap;gap:6px;font-size:11px}.legend span{padding:2px 6px;border-radius:5px}
 .empty{padding:30px;text-align:center;color:var(--muted)}
 .offline{background:var(--warn);color:var(--warn-ink);font-weight:700;border-radius:8px;padding:6px 10px;font-size:12px;letter-spacing:.5px}
+.ver{font-size:11px;font-weight:600;color:var(--muted);border:1px solid var(--line);border-radius:6px;padding:1px 5px;vertical-align:middle}
 .notice{margin:0 16px;padding:8px 12px;border-radius:8px;background:var(--warn);color:var(--warn-ink);font-size:13px}
 `;
 
@@ -614,23 +619,24 @@ function shell() {
   document.open();
   document.write(`<!doctype html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Derece Kontrol</title><style>${CSS}</style></head><body>
 <header class="top">
-  <div class="brand">⏱ Derece Kontrol<small id="rally">Yarış #${esc(RALLY)}</small></div>
+  <div class="brand">⏱ Derece Kontrol <span class="ver" title="Sürüm">v${VERSION}</span><small id="rally">Yarış #${esc(RALLY)}</small></div>
   <div class="days" id="days"></div>
   ${OFFLINE ? '<span class="offline">ÇEVRİMDIŞI YEDEK</span>' : `<button class="btn primary" id="refresh">Yenile</button>
   <label class="chk"><input type="checkbox" id="auto"> Otomatik (${AUTO_SECONDS} sn)</label>`}
   <label class="chk"><input type="checkbox" id="only"> Yalnızca kontrol bekleyenler</label>
   <select class="find" id="lines" style="width:auto" title="Derecenin altındaki satırlar"><option value="both">Alt satır: fark + toplam</option><option value="gap">Alt satır: üstteki araca fark</option><option value="cum">Alt satır: toplam (Σ)</option><option value="none">Alt satır: yok</option></select>
   <input class="find" id="find" placeholder="Kapı no…" inputmode="numeric">
+  <button class="btn" id="panelbtn" title="Sağ paneli aç / kapat (P tuşu)"></button>
   <button class="btn" id="csv">Excel/CSV</button>
   <button class="btn" id="backup" title="Site çökerse açabileceğin tek dosyalık kopya">Yedek indir</button>
   ${OFFLINE ? '' : '<button class="btn" id="restore" title="Çevrimdışı yedekte girdiklerini buraya aktar">Yedekten al</button><input type="file" id="restorefile" accept=".html,.htm,.json" hidden>'}
   <div class="status" id="status"></div>
 </header>
 <div id="notices"></div>
-<main class="layout">
+<main class="layout" id="layout">
   <section class="card scroll" id="gridwrap"><div id="grid" class="empty">Yükleniyor…</div></section>
   <aside class="card panel">
-    <div><h2 id="ptitle">Etap</h2><div class="sub" id="psub"></div></div>
+    <div class="panel-head"><div><h2 id="ptitle">Etap</h2><div class="sub" id="psub"></div></div><button class="panel-close" id="panelclose" title="Paneli gizle – dereceler tam ekran">Gizle »</button></div>
     <div class="meter"><i id="pmeter" style="width:0"></i></div>
     <div>
       <div class="sub" style="margin-bottom:4px">Hakem derecesi gir veya WhatsApp mesajlarını yapıştır: kapı no + derece (ör. <b>15 10:01.7</b>, <b>12 DNF</b>). Enter = ekle.</div>
@@ -659,6 +665,12 @@ function shell() {
   }
   $('backup').onclick = downloadBackup;
   $('only').checked = S.ui.only;
+  $('panelbtn').onclick = togglePanel;
+  $('panelclose').onclick = togglePanel;
+  document.addEventListener('keydown', e => {
+    if ((e.key === 'p' || e.key === 'P') && !e.metaKey && !e.ctrlKey && !e.altKey && !e.target.closest('input, textarea, select')) togglePanel();
+  });
+  applyPanel();
   $('only').onchange = e => { S.ui.only = e.target.checked; saveUi(); renderGrid(); };
   $('lines').value = S.ui.lines;
   $('lines').onchange = e => { S.ui.lines = e.target.value; saveUi(); renderGrid(); };
@@ -699,9 +711,16 @@ function shell() {
     if (cell) { const [n, car] = cell.dataset.k.split(':').map(Number); toggle(n, car); }
   });
 }
-const saveUi = () => save('ui', {day: S.ui.day, stage: S.ui.stage, tab: S.ui.tab, only: S.ui.only, auto: S.ui.auto, lines: S.ui.lines});
+const saveUi = () => save('ui', {day: S.ui.day, stage: S.ui.stage, tab: S.ui.tab, only: S.ui.only, auto: S.ui.auto, lines: S.ui.lines, panel: S.ui.panel});
 
 function renderAll() { renderTop(); renderStatus(); renderGrid(); renderPanel(); }
+// Sağ panel gizlenince tablo tüm genişliği kullanır; tercih hatırlanır.
+function applyPanel() {
+  $('layout').classList.toggle('nopanel', !S.ui.panel);
+  $('panelbtn').textContent = S.ui.panel ? 'Paneli gizle »' : '« Paneli göster';
+  $('panelbtn').classList.toggle('primary', !S.ui.panel);
+}
+function togglePanel() { S.ui.panel = !S.ui.panel; saveUi(); applyPanel(); }
 
 function renderTop() {
   $('rally').textContent = S.meta?.name || `Yarış #${RALLY}`;
