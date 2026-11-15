@@ -55,6 +55,56 @@ class LiveCalculationTests(unittest.TestCase):
         self.assertEqual([r['No'] for r in sort_stage_rows(
             [{'No': '#10R'}, {'No': '#2'}, {'No': '—'}], {})], ['#2', '#10R', '—'])
 
+    def test_same_course_uses_class_median_pass_ratio_and_skips_notional_times(self):
+        def result(name, number, time_str):
+            return {'driver_name': name, 'car_number': f'#{number}', 'car_class': 'K3', 'time_str': time_str}
+        rally = {
+            'rally_id': 1, 'rally_name': 'Test', 'entrants': [],
+            'stages': [
+                {'stage_number': 1, 'stage_name': 'ÖE1 - TEPE - 1 - 10km', 'stage_length_km': 10,
+                 'results': [result('B', 2, '09:00:000'), result('D', 4, '10:00:000')]},
+                {'stage_number': 2, 'stage_name': 'ÖE2 - TEPE - 2 - 10km', 'stage_length_km': 10,
+                 'results': [result('A', 1, '11:00:000'), result('B', 2, '10:00:000'),
+                             result('D', 4, '10:00:000')]},
+            ],
+        }
+        row = lambda tables: next(r for r in tables[1] if r['Pilot'] == 'A')
+        mixed = row(calculate_rally_tables(rally, all_completed_stages=True))
+        self.assertEqual(mixed['Aynı Parkur'], '10:27:000')
+        clean = row(calculate_rally_tables(rally, all_completed_stages=True, notional_cars={1: ['4']}))
+        self.assertEqual(clean['Aynı Parkur'], '09:54:000')
+        self.assertIn('× 0.9000 (K3 ortancası, 1 pilot)', clean['Aynı Parkur Hesabı'])
+        self.assertEqual(row(calculate_rally_tables(rally))['Aynı Parkur'], '—')
+        d = next(r for r in calculate_rally_tables(rally, notional_cars={1: ['#4']})[1] if r['Pilot'] == 'D')
+        self.assertEqual(d['Gerçek Derece'], '10:00:000')
+        self.assertIn('notional', d['Açıklama'])
+
+    def test_course_key_pairs_passes_of_the_same_course_only(self):
+        from src.prediction.live_rally import _course_key
+        key = lambda name, km: _course_key({'stage_name': name, 'stage_length_km': km})
+        self.assertEqual(key('ÖE5 - SARDUNYA SSS - 3.13km', 3.13), key('ÖE10 - SARDUNYA - 3.13km', 3.13))
+        self.assertEqual(key('ÖE2 - YÜCE OTO - 1 - 12.51km', 12.51), key('ÖE4 - YÜCE OTO - 2 - 12.51km', 12.51))
+        self.assertNotEqual(key('ÖE2 - YÜCE OTO - 1 - 12.51km', 12.51), key('ÖE6 - YÜCE OTO - 1 - 9.41km', 9.41))
+        self.assertIsNone(key('ÖE3', None))
+
+    def test_results_match_start_list_by_door_number_when_names_differ(self):
+        rally = fixture()
+        for stage in rally['stages']:
+            stage['entrants'] = deepcopy(rally['entrants'])
+            for result in stage['results']:
+                result['car_number'] = '#' + str(1 + ['Pilot A', 'Pilot B'].index(result['driver_name']))
+        rally['stages'][0]['results'][0]['driver_name'] = 'PILOT A'
+        rally['stages'][1]['entrants'][0]['driver_name'] = 'Pilot A.'
+        original = deepcopy(rally)
+        tables = calculate_rally_tables(rally)
+        self.assertEqual(rally, original)
+        self.assertEqual(len(tables[2]), 3)
+        row = next(r for r in tables[2] if r['No'] == '1')
+        self.assertEqual(row['Pilot'], 'Pilot A')
+        self.assertEqual(row['Durum'], 'Hesaplandı')
+        self.assertEqual(row['Km Bazlı'], '10:00:000')
+        self.assertEqual(next(r for r in tables[1] if r['No'] == '1')['Gerçek Derece'], '11:00:000')
+
     def test_retrospective_ss1_requires_opt_in_and_keeps_other_stages_unchanged(self):
         rally = fixture()
         rally['stages'][0]['results'][0]['status'] = 'SUPER_RALLY'
@@ -233,6 +283,11 @@ class LiveDashboardTests(unittest.TestCase):
             app.run()
             app.text_input(key='race_watch_input').set_value(URL).run()
             app.button(key='race_watch_start').click().run()
+            self.assertTrue(app.toggle(key='race_watch_all_stages').value)
+            first = app.dataframe[0].value.iloc[0]
+            self.assertEqual((first['Durum'], first['Km Bazlı'], first['Kullanılan Etaplar']),
+                             ('Hesaplandı', '11:00:000', 'SS2: Tepe'))
+            app.toggle(key='race_watch_all_stages').set_value(False).run()
             self.assertFalse(app.toggle(key='race_watch_retro_ss1').value)
             self.assertEqual(app.dataframe[0].value.iloc[0]['Referans'], 0)
             app.toggle(key='race_watch_retro_ss1').set_value(True).run()

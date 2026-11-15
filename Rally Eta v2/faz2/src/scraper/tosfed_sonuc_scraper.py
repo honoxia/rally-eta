@@ -296,7 +296,8 @@ class TOSFEDSonucScraper:
                         continue
         return max_stage
 
-    def _parse_stage_table(self, table, allow_empty: bool = False) -> Optional[Dict]:
+    def _parse_stage_table(self, table, allow_empty: bool = False,
+                           stage_number_hint: int = 0) -> Optional[Dict]:
         """Parse a single stage results table"""
         try:
             stage_name = "Unknown Stage"
@@ -315,9 +316,11 @@ class TOSFEDSonucScraper:
                 first_row = table.find('tr')
                 if first_row:
                     first_cell = first_row.find(['td', 'th'])
-                    if first_cell and ('ÖE' in first_cell.text or 'SS' in first_cell.text):
+                    if first_cell and ('ÖE' in first_cell.text or 'SS' in first_cell.text
+                                       or re.search(r'\d\s*km\b', first_cell.text, re.IGNORECASE)):
                         stage_header = first_cell.get_text(strip=True)
                         stage_name, stage_number, stage_length_km = self._parse_stage_header(stage_header)
+            stage_number = stage_number or stage_number_hint
 
             results = []
             rows = table.find_all('tr')
@@ -336,9 +339,18 @@ class TOSFEDSonucScraper:
                          continue
                     data_rows.append(row)
 
+            retirements = self._stage_retirements(table, stage_number)
             for row in data_rows:
                 result = self._parse_result_row(row)
                 if result:
+                    retired = retirements.get(result['car_number'].lstrip('#'))
+                    if retired:
+                        result['retirement_status'] = retired
+                        if result['is_restart'] and retired in ('DNS', 'DNF'):
+                            result['is_super_rally'] = True
+                            result['status'] = 'SUPER_RALLY'
+                        else:
+                            result['status'] = retired
                     results.append(result)
 
             if not results and not allow_empty:
@@ -354,6 +366,29 @@ class TOSFEDSonucScraper:
         except Exception as e:
             logger.warning(f"Error parsing stage table: {e}")
             return None
+
+    def _stage_retirements(self, table, stage_number):
+        """Read DNS/DNF/DSQ for this stage, not badges from another stage."""
+        root = table
+        while root.parent is not None:
+            root = root.parent
+        pattern = re.compile(r'^(DNS|DNF|DSQ)\s*-\s*(?:ÖE|SS)\s*-?\s*(\d+)$', re.I)
+        retired = {}
+        for heading in root.find_all('li'):
+            if heading.find_parent(class_='modal'):
+                continue
+            match = pattern.fullmatch(heading.get_text(' ', strip=True))
+            if not match or int(match[2]) != stage_number:
+                continue
+            for sibling in heading.find_next_siblings('li'):
+                if pattern.fullmatch(sibling.get_text(' ', strip=True)):
+                    break
+                crew = sibling.find('ul')
+                number = crew.find('li', recursive=False) if crew else None
+                car = re.fullmatch(r'#?(\d+)', number.get_text(strip=True)) if number else None
+                if car:
+                    retired[car[1]] = match[1].upper()
+        return retired
 
     def _parse_stage_header(self, header_text: str) -> tuple:
         """Parse stage header to extract name, number and length"""
@@ -383,7 +418,7 @@ class TOSFEDSonucScraper:
             position = cells[0].get_text(strip=True)
             car_number = cells[1].get_text(strip=True)
             restart = re.fullmatch(r'(#?\d+)\s*(R|SR)', car_number, re.IGNORECASE)
-            is_super_rally = restart is not None
+            is_super_rally = restart is not None and restart[2].upper() == 'SR'
             if restart:
                 car_number = restart[1]
 
@@ -425,6 +460,7 @@ class TOSFEDSonucScraper:
                 'time_diff': time_diff,
                 'status': status,
                 'is_super_rally': is_super_rally,
+                'is_restart': restart is not None,
             }
 
         except Exception as e:
@@ -536,7 +572,11 @@ class TOSFEDSonucScraper:
 
     def _parse_live_page(self, soup):
         table = self._select_results_table(soup)
-        stage = self._parse_stage_table(table, allow_empty=True) if table else None
+        # Some rallies name stages without an "ÖE n" prefix (Bursa 2026:
+        # "PETROL OFİSİ MAXIMA - 1 - 15.2km"); the page title still carries it.
+        title = re.match(r'\s*E(\d+)\s*-', soup.title.get_text() if soup.title else '')
+        hint = int(title.group(1)) if title else 0
+        stage = self._parse_stage_table(table, allow_empty=True, stage_number_hint=hint) if table else None
         if stage and not stage['stage_number']:
             stage = None
         entrants = []

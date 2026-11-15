@@ -58,11 +58,13 @@ def build_manual_payload_from_rally(
     max_reference_stages: int = 6,
     *,
     retrospective_stage1: bool = False,
+    all_completed_stages: bool = False,
 ) -> dict[str, Any]:
     """Build manual-calculator inputs from scraped rally results.
 
     Raw class names are matched exactly; no class normalization or general-best
-    fallback is applied. Only stages with a valid length, same-class best time,
+    fallback is applied. With ``all_completed_stages`` every finished stage
+    except the target is a reference, without the stage limit. Only stages with a valid length, same-class best time,
     and a valid time for the selected driver are used as references.
     """
     stages = sorted(
@@ -103,7 +105,10 @@ def build_manual_payload_from_rally(
     skipped_stages: list[str] = []
     for stage in stages:
         stage_number = int(stage.get("stage_number") or 0)
-        if (stage_number <= 1 if retrospective else stage_number >= int(target_stage_number)):
+        if all_completed_stages:
+            if stage_number == int(target_stage_number):
+                continue
+        elif (stage_number <= 1 if retrospective else stage_number >= int(target_stage_number)):
             continue
 
         stage_km = _coerce_optional_km(stage.get("stage_length_km"))
@@ -124,9 +129,10 @@ def build_manual_payload_from_rally(
         )
 
     limit = max(1, int(max_reference_stages))
-    references = references[:limit] if retrospective else references[-limit:]
+    if not all_completed_stages:
+        references = references[:limit] if retrospective else references[-limit:]
     if not references:
-        direction = 'sonrasında' if retrospective else 'öncesinde'
+        direction = 'dışında' if all_completed_stages else 'sonrasında' if retrospective else 'öncesinde'
         raise ValueError(
             f"{driver_name} için SS{target_stage_number} {direction} hesapta kullanılabilecek "
             f"tam {class_name} sınıfı referansı bulunamadı."

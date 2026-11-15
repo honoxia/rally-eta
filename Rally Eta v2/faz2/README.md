@@ -33,11 +33,14 @@ Rows default to the selected leg's published start-list order. Use `Sıralama` t
 switch to numeric door-number order; missing start lists fall back to door numbers.
 Sorting also applies to CSV exports and does not fetch results or recalculate times.
 
-R/SR-marked stage results are shown separately as super-rally times and excluded
+Assigned super-rally stage results are shown separately and excluded
 from driver references, same-class bests and live baseline momentum. This is a
 per-result filter: unmarked valid results for the same driver remain eligible.
-An R badge identifies a restart row, not independently verified driving time;
-marked rows are conservatively excluded even when the site supplies a numeric time.
+An R badge alone means restart: a numeric finish remains eligible unless the
+driver is also on that stage's DNS/DNF list. R plus same-stage DNS/DNF, or an
+explicit SR badge, identifies an assigned time. A later real finish for a
+restarted driver remains visible and usable; another stage's retirement does
+not invalidate it.
 
 For SS1, optionally enable `SS1 için sonraki etaplardan geriye dönük hesapla`.
 This uses up to six of the earliest eligible later stages for km and percentage

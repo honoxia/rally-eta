@@ -70,7 +70,8 @@ class TosfedScraperTests(unittest.TestCase):
     def test_restart_badge_keeps_result_but_marks_it_ineligible(self):
         for badge in ('R', 'SR'):
             html = ROW.replace('<td>37</td>', f'<td><ul><li>#17</li><li><b>{badge}</b></li></ul></td>')
-            soup = BeautifulSoup(page(html), 'html.parser')
+            out = '<ul><li><h6>DNF - ÖE1</h6></li><li><ul><li><h6>#17</h6></li><li>Pilot A</li><li>Yol Dışı</li></ul></li></ul>' if badge == 'R' else ''
+            soup = BeautifulSoup(page(html) + out, 'html.parser')
             stage = self.scraper._parse_stage_table(self.scraper._select_results_table(soup))
             result = stage['results'][0]
             self.assertEqual(result['car_number'], '#17')
@@ -80,6 +81,30 @@ class TosfedScraperTests(unittest.TestCase):
         normal = self.scraper._parse_result_row(BeautifulSoup(ROW, 'html.parser').tr)
         self.assertEqual(normal['status'], 'OK')
         self.assertFalse(normal['is_super_rally'])
+
+    def test_restart_real_finish_is_valid_and_other_stage_retirement_is_ignored(self):
+        from src.prediction.live_rally import calculate_rally_tables
+        from src.prediction.result_eligibility import is_reference_result
+        html = ROW.replace('<td>37</td>', '<td><ul><li>#1</li><li><b>R</b></li></ul></td>')
+        html = html.replace('10:12.3', '09:40:0')
+        def out(number, car):
+            return f'<ul><li><h6>DNF - ÖE{number}</h6></li><li><ul><li><h6>#{car}</h6></li><li>Pilot</li></ul></li><li><h6>DSQ - ÖE{number}</h6></li></ul>'
+        soup = BeautifulSoup(page(html).replace('ÖE-1', 'ÖE-6') + out(5, 1) + out(6, 14), 'html.parser')
+        stage = self.scraper._parse_stage_table(self.scraper._select_results_table(soup))
+        row = stage['results'][0]
+        self.assertEqual(row['car_number'], '#1')
+        self.assertTrue(row['is_restart'])
+        self.assertFalse(row['is_super_rally'])
+        self.assertEqual(row['status'], 'OK')
+        self.assertTrue(is_reference_result(row))
+        tables = calculate_rally_tables({'stages': [stage]})
+        self.assertEqual(tables[6][0]['Gerçek Derece'], '09:40:000')
+        self.assertEqual(tables[6][0]['Süper Ralli Derecesi'], '—')
+        for status in ('DNS', 'DNF', 'DSQ'):
+            with self.subTest(status=status):
+                soup = BeautifulSoup(page(html) + out(1, 1).replace('DNF', status), 'html.parser')
+                assigned = self.scraper._parse_stage_table(self.scraper._select_results_table(soup))
+                self.assertFalse(is_reference_result(assigned['results'][0]))
 
     def test_new_domain_and_results_with_larger_queue(self):
         with patch.object(self.scraper.session, 'get', side_effect=[
@@ -132,6 +157,15 @@ class TosfedScraperTests(unittest.TestCase):
             self.scraper.fetch_rally_from_url('https://sonuc.tosfed.org.tr/yaris/171/')
         self.assertTrue(get.call_args_list[0].args[0].startswith('https://sonuc.tosfed.org.tr/'))
         self.assertEqual(self.scraper._parse_stage_header('SS7 Test 10,5km')[1:], (7, 10.5))
+
+    def test_stage_header_without_number_takes_it_from_the_page_title(self):
+        # Bursa 2026 published headers like "PETROL OFİSİ MAXIMA - 1 - 15.2km".
+        html = page(ROW).replace('ÖE-1 Test - 13.77km', 'PETROL OFİSİ MAXIMA - 1 - 15.2km').replace(
+            '<title>E1 - TOSFED</title>', '<title>E2 - TOSFED</title>')
+        stage, _ = self.scraper._parse_live_page(BeautifulSoup(html, 'html.parser'))
+        self.assertEqual((stage['stage_number'], stage['stage_length_km']), (2, 15.2))
+        self.assertEqual(stage['stage_name'], 'PETROL OFİSİ MAXIMA - 1 - 15.2km')
+        self.assertEqual(len(stage['results']), 1)
 
     def test_live_snapshot_keeps_empty_stages_and_queue_entrants(self):
         html = page() + ''.join(f'<a id="et{n}">Etap-{n}</a>' for n in range(1, 6))

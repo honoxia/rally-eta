@@ -40,6 +40,7 @@ def render():
         return
     if url.strip() != st.session_state['race_watch_url']:
         st.warning('Aşağıda önceki yarışın verileri korunuyor. Yeni seçim için Yarışı aç / verileri getir’e basın.')
+    st.toggle('Biten tüm etapları kullan (hedef etap hariç)', value=True, key='race_watch_all_stages')
     _render_live_content()
 
 
@@ -58,15 +59,16 @@ def _refresh_race(force=False, source_url=None):
                 scraper.session.close()
             model = get_model_path()
             fingerprint = hashlib.sha256(json.dumps(
-                ['exclude-super-rally-v1', snapshot, get_db_path(), model.stat().st_mtime_ns if model.exists() else 0],
+                ['same-course-v5', snapshot, get_db_path(), model.stat().st_mtime_ns if model.exists() else 0],
                 sort_keys=True, ensure_ascii=False,
             ).encode()).hexdigest()
             changed_race = st.session_state.get('race_watch_url') != target_url
             if fingerprint != st.session_state.get('race_watch_fingerprint'):
                 service = get_prediction_service() if snapshot.get('stages') else None
-                tables = calculate_rally_tables(snapshot, service)
+                tables = calculate_rally_tables(snapshot, service, all_completed_stages=True)
                 st.session_state['race_watch_tables'] = tables
                 st.session_state['race_watch_snapshot'] = snapshot
+                st.session_state['race_watch_service'] = service
                 st.session_state['race_watch_fingerprint'] = fingerprint
             st.session_state['race_watch_url'] = target_url
             if changed_race:
@@ -76,8 +78,10 @@ def _refresh_race(force=False, source_url=None):
                 saved['race_watch_enabled'] = False
                 saved.pop('race_watch_stage', None)
                 st.session_state['race_watch_retro_ss1'] = False
+                st.session_state['race_watch_retro_pref'] = False
                 saved['race_watch_retro_ss1'] = False
                 st.session_state.pop('race_watch_retro_cache', None)
+                st.session_state['race_watch_notional'] = {}
             st.session_state['race_watch_updated'] = datetime.now().strftime('%H:%M:%S')
             st.session_state.pop('race_watch_error', None)
     except Exception as exc:
@@ -115,21 +119,49 @@ def _render_live_content():
     options = sorted(stage_map)
     if st.session_state.get('race_watch_stage') not in options:
         st.session_state['race_watch_stage'] = options[0]
+    all_stages = st.session_state.get('race_watch_all_stages', True)
     selected = st.selectbox(
         'Etap', options, key='race_watch_stage',
         format_func=lambda number: f"SS{number} · {stage_map[number]['stage_name']}",
     )
-    rows = st.session_state.get('race_watch_tables', {}).get(selected, [])
-    retrospective = selected == 1 and st.toggle(
-        'SS1 için sonraki etaplardan geriye dönük hesapla', value=False,
-        key='race_watch_retro_ss1',
+    notional = st.session_state.setdefault('race_watch_notional', {})
+    cars = {str(r.get('car_number', '')).lstrip('#'): r.get('driver_name', '')
+            for r in stage_map[selected].get('results', []) if r.get('car_number')}
+    picked = st.multiselect(
+        'Bu etapta notional (elle hesaplanıp girilmiş) dereceler — referans dışı tutulur',
+        list(cars), default=[car for car in notional.get(selected, []) if car in cars],
+        format_func=lambda car: f'#{car} {cars[car]}', key=f'race_watch_notional_{selected}',
     )
+    if picked:
+        notional[selected] = picked
+    else:
+        notional.pop(selected, None)
+    rows = st.session_state.get('race_watch_tables', {}).get(selected, [])
+    if not all_stages or notional:
+        fingerprint = ('tables-v1', st.session_state.get('race_watch_fingerprint'), all_stages,
+                       tuple(sorted((number, tuple(sorted(cars))) for number, cars in notional.items())))
+        cached = st.session_state.get('race_watch_variant_cache')
+        if not cached or cached['fingerprint'] != fingerprint:
+            cached = {'fingerprint': fingerprint, 'tables': calculate_rally_tables(
+                snapshot, st.session_state.get('race_watch_service'),
+                all_completed_stages=all_stages, notional_cars=notional)}
+            st.session_state['race_watch_variant_cache'] = cached
+        rows = cached['tables'].get(selected, [])
+    retrospective = False
+    if not all_stages and selected == 1:
+        # Streamlit drops a hidden widget's value; keep the choice in a plain key.
+        st.session_state['race_watch_retro_ss1'] = st.session_state.get('race_watch_retro_pref', False)
+        retrospective = st.toggle(
+            'SS1 için sonraki etaplardan geriye dönük hesapla', key='race_watch_retro_ss1',
+            on_change=lambda: st.session_state.update(
+                race_watch_retro_pref=st.session_state['race_watch_retro_ss1']),
+        )
     if retrospective:
-        fingerprint = ('ss1-retro-v1', st.session_state.get('race_watch_fingerprint'))
+        fingerprint = ('ss1-retro-v1', st.session_state.get('race_watch_fingerprint'), str(sorted(notional.items())))
         cached = st.session_state.get('race_watch_retro_cache')
         if not cached or cached['fingerprint'] != fingerprint:
             cached = {'fingerprint': fingerprint, 'rows': calculate_rally_tables(
-                snapshot, retrospective_stage1=True).get(1, [])}
+                snapshot, retrospective_stage1=True, notional_cars=notional).get(1, [])}
             st.session_state['race_watch_retro_cache'] = cached
         rows = cached['rows']
         st.info('Geriye dönük SS1 hesabı açık. Pilotun SS1 sonrasındaki ilk 6 geçerli referans etabı '
@@ -150,9 +182,17 @@ def _render_live_content():
     metrics[1].metric('Hesaplanan', sum(row['Durum'] != 'Veri bekleniyor' for row in rows))
     metrics[2].metric('Gerçek derece', sum(row['Gerçek Derece'] != '—' for row in rows))
     st.caption(
-        'Km ve yüzde hesabı önceki etaplara ve hedef etabın aynı sınıf bestine dayanır. '
+        ('Km ve yüzde hesabı hedef etap dışındaki biten tüm etaplara ' if all_stages else
+         'Km ve yüzde hesabı önceki etaplara ') + 've hedef etabın aynı sınıf bestine dayanır. '
+        'Pilotun kendi ortalamasından belirgin sapan etaplar (4+ referansta) otomatik elenir. '
+        'Saha Bazlı: sınıf bestine değil etabı bitiren tüm pilotlara dayanır, bu yüzden sınıfta tek araç '
+        'olduğunda da hesaplanır. Üç ayrı hesabın (rakip eşleştirme, etap çevirme, saha modeli) ortasıdır. '
+        'Saha Aralığı sorunsuz bir geçiş için %90 hedefli aralıktır; Saha Güveni A (dar aralık) ile '
+        'D (geniş aralık, elle değerlendirin) arasındadır. '
+        'Aynı Parkur: pilotun aynı parkurun diğer geçişindeki derecesi × kendi sınıfında iki geçişi de '
+        'normal bitirenlerin hedef/diğer geçiş oranlarının ortancası. Notional işaretli dereceler hiçbir hesapta kullanılmaz. '
         'SS1 için isteğe bağlı geriye dönük hesap sonraki geçerli etapları kullanır. Baz Tahmin ML sonucu değildir. '
-        'R/SR işaretli süper ralli dereceleri ayrı gösterilir; hesaplara ve sınıf bestine katılmaz. '
+        'Atanmış süper ralli süreleri hesaplara katılmaz. R işaretli pilotun gerçekten tamamladığı etaplar kullanılır. '
         'Bu tablo güncel veriye göre yeniden hesaplanır; etap öncesinde sabitlenmiş tahmin veya resmi karar değildir.'
     )
     frame = pd.DataFrame(rows)
