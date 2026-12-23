@@ -14,7 +14,7 @@ from typing import Any, Mapping, Sequence
 from src.prediction.manual_calculator import format_manual_time
 
 GRADE_WORDS = {"A": "A (yüksek)", "B": "B (iyi)", "C": "C (orta)", "D": "D (düşük)"}
-NO_SUPER_RALLY = "Atanmış süper ralli süreleri kullanılmadı."
+NO_SUPER_RALLY = "Süper ralli süreleri ve önceki geçişten verilmiş dereceler kullanılmadı."
 
 
 @dataclass(frozen=True)

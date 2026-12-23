@@ -12,6 +12,7 @@ from urllib.parse import urlparse, urljoin
 from concurrent.futures import ThreadPoolExecutor
 
 from src.data.master_schema import normalize_name_key
+from src.prediction.copied_times import mark_copied_times
 from src.prediction.manual_calculator import parse_manual_time_input
 
 logger = logging.getLogger(__name__)
@@ -180,6 +181,7 @@ class TOSFEDSonucScraper:
                     )
                 return None
                 
+            mark_copied_times(stages)
             return {
                 'rally_id': rally_id,
                 'rally_name': rally_name,
@@ -652,6 +654,7 @@ class TOSFEDSonucScraper:
                 snapshot['stages'].append(stage)
                 for entrant in entrants:
                     entrants_by_name[entrant['driver_name']] = entrant
+        mark_copied_times(snapshot['stages'])
         snapshot['entrants'] = list(entrants_by_name.values())
         return snapshot
 

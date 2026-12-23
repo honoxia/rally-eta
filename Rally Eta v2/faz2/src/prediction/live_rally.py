@@ -4,6 +4,7 @@ from copy import deepcopy
 import re
 from statistics import mean, median
 from src.baseline.live_baseline import BaselineUnavailable
+from src.prediction.copied_times import course_key as _course_key, is_copied_time
 from src.prediction.result_eligibility import is_reference_result, is_super_rally
 
 from src.prediction.field_estimate import estimate_field_time
@@ -47,20 +48,6 @@ def sort_stage_rows(rows, stage, *, by='start_list'):
         return (rank if by == 'start_list' else 0, number, str(row.get('Pilot') or ''))
 
     return sorted(rows, key=key)
-
-
-def _course_key(stage):
-    """Identify passes of one course: same name without ÖE/pass numbers, same km."""
-    name = str(stage.get('stage_name') or '').casefold()
-    name = re.sub(r'^\s*öe\s*\d+', '', name)
-    name = re.sub(r'\d+(?:[.,]\d+)?\s*km', '', name)
-    name = re.sub(r'\bsss?\b|\d+', ' ', name)
-    name = ' '.join(re.sub(r'[^\w]+', ' ', name).split())
-    try:
-        km = round(float(stage.get('stage_length_km') or 0), 2)
-    except (TypeError, ValueError):
-        km = 0
-    return (name, km) if name and km > 0 else None
 
 
 def _driver_seconds(stage):
@@ -227,6 +214,9 @@ def calculate_rally_tables(rally_data, prediction_service=None, *, retrospective
             used = {}  # What this row was calculated from.
             if details is not None:
                 details[number, name] = used
+            if is_copied_time(result):
+                row['Açıklama'] += (f"Yayımlanan {result.get('time_str', '')} önceki geçişten verilmiş derece; "
+                                    'gerçek derece sayılmadı. ')
             course = same_course_estimate(stages, stage, name, row['Sınıf'],
                                           later_allowed=all_completed_stages or retrospective)
             if course:
@@ -294,6 +284,12 @@ def calculate_rally_tables(rally_data, prediction_service=None, *, retrospective
                             for r in s.get('results', []))]
             if excluded:
                 row['Açıklama'] += ' Süper ralli dereceleri hesap dışında: ' + ', '.join(f'SS{n}' for n in excluded) + '.'
+            copied = [int(s['stage_number']) for s in rally_data.get('stages', [])
+                      if int(s['stage_number']) != number and (show_used or int(s['stage_number']) < number) and any(
+                          r.get('driver_name') == name and is_copied_time(r) for r in s.get('results', []))]
+            if copied:
+                row['Açıklama'] += (' Önceki geçişten verilmiş dereceler hesap dışında: '
+                                    + ', '.join(f'SS{n}' for n in copied) + '.')
             rows.append(row)
         tables[number] = sort_stage_rows(rows, stage)
     return tables
