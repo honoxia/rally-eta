@@ -454,6 +454,7 @@ class NotionalTimePredictor:
                 WHERE COALESCE(driver_id, driver_name) = ?
                 AND LOWER(surface) = LOWER(?)
                 AND time_seconds > 0
+                AND UPPER(COALESCE(status, 'FINISHED')) IN ('FINISHED', 'OK')
             """, [driver_id, surface])
             count = cursor.fetchone()[0]
             conn.close()
@@ -635,6 +636,7 @@ Tahmin sadece baseline ratio kullanilarak yapildi.
             FROM stage_results
             WHERE COALESCE(driver_id, driver_name) = ?
             AND time_seconds > 0
+            AND UPPER(COALESCE(status, 'FINISHED')) IN ('FINISHED', 'OK')
             ORDER BY CAST(rally_id AS INTEGER) DESC, stage_number DESC
             LIMIT 15
         """
@@ -676,6 +678,7 @@ Tahmin sadece baseline ratio kullanilarak yapildi.
                 SELECT MIN(time_seconds) as class_best
                 FROM stage_results
                 WHERE rally_id = ? AND stage_number = ? AND COALESCE(normalized_class, car_class) = ? AND time_seconds > 0
+                  AND UPPER(COALESCE(status, 'FINISHED')) IN ('FINISHED', 'OK')
             """
             cursor.execute(class_best_query, [str(rally_id_part), int(stage_num_part), normalized_class])
             class_best_row = cursor.fetchone()

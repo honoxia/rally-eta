@@ -167,6 +167,46 @@ class TosfedScraperTests(unittest.TestCase):
         self.assertEqual(stage['stage_name'], 'PETROL OFİSİ MAXIMA - 1 - 15.2km')
         self.assertEqual(len(stage['results']), 1)
 
+    def test_time_assigned_from_the_class_best_is_never_a_finish(self):
+        def row(number, name, time, badge='', klass='K3'):
+            return (f'<tr><td>1</td><td>{number}{badge}</td><td>{name}</td><td>TUR</td><td>{klass}</td>'
+                    f'<td>Team</td><td>{time}</td><td></td></tr>')
+        html = page(row(1, 'Best', '10:00:5') + row(2, 'Assigned', '15:00:5', 'R') + row(3, 'Unmarked', '15:00:5')
+                    + row(4, 'Ten', '20:00:5', 'R') + row(5, 'Real', '15:00:6', 'R')
+                    + row(6, 'Other class', '15:00:5', 'R', 'K1'))
+        soup = BeautifulSoup(html, 'html.parser')
+        stage = self.scraper._parse_stage_table(self.scraper._select_results_table(soup))
+        self.assertEqual({r['driver_name'] for r in stage['results'] if r['status'] == 'SUPER_RALLY'},
+                         {'Assigned', 'Unmarked', 'Ten'})
+
+    def test_unnumbered_headers_work_on_the_print_page_in_both_download_paths(self):
+        # Bursa 2026: no stage number in the header, "Etap 3 - Neticeler" in the title.
+        def bursa(number, title):
+            retired = (f'<ul><li><h6>DNS - ÖE{number}</h6></li><li><ul><li><h6>#38</h6></li><li>B</li></ul></li></ul>')
+            assigned = ROW.replace('<td>37</td>', '<td>38R</td>').replace('Pilot A', 'Pilot B').replace('10:12.3', '16:40.0')
+            return (page(ROW + assigned).replace('ÖE-1 Test - 13.77km', f'REMED - {number} - 23.12km').replace(
+                '<title>E1 - TOSFED</title>', f'<title>{title}</title>') + retired
+                + ''.join(f'<a id="et{n}">{n}</a>' for n in range(1, 4)))
+        starters = ('<table><tr><th>Sıra</th><th>No</th><th>Pilot</th><th>Co-Pilot</th><th>Uyruk</th><th>S/K</th></tr>'
+                    '<tr><td>1</td><td>37</td><td>Pilot A</td><td>Co</td><td>TUR</td><td>K3</td></tr>'
+                    '<tr><td>2</td><td>38</td><td>Pilot B</td><td>Co</td><td>TUR</td><td>K3</td></tr></table>')
+        link = '<a href="/yaris/224/1/startlist_ralli_gun1_print/">Start</a>'
+        for print_title in ('Etap {} - Neticeler - Bursa', 'Neticeler'):
+            def get(url, **kwargs):
+                if 'startlist' in url:
+                    return response(starters)
+                number = int(url.split('etp=')[1]) if 'etp=' in url else 1
+                title = print_title.format(number) if '_print/' in url else f'E{number} - TOSFED'
+                return response(bursa(number, title) + link)
+            with self.subTest(title=print_title), patch.object(self.scraper.session, 'get', side_effect=get), patch(
+                    'src.scraper.tosfed_sonuc_scraper.requests.get', side_effect=get):
+                live = self.scraper.fetch_live_snapshot(URL)
+                self.assertEqual([[r['status'] for r in s['results']] for s in live['stages']],
+                                 [['OK', 'SUPER_RALLY']] * 3)
+                decision = self.scraper.fetch_rally_from_url(URL)
+                self.assertEqual([[r['status'] for r in s['results']] for s in decision['stages']],
+                                 [['OK', 'SUPER_RALLY']] * 3)
+
     def test_live_snapshot_keeps_empty_stages_and_queue_entrants(self):
         html = page() + ''.join(f'<a id="et{n}">Etap-{n}</a>' for n in range(1, 6))
 

@@ -167,6 +167,7 @@ class ModelTrainer:
             INNER JOIN stages_metadata sm
                 ON COALESCE(sr.stage_id, sr.rally_id || '_ss' || sr.stage_number) = sm.stage_id
             WHERE sr.time_seconds > 0
+            AND UPPER(COALESCE(sr.status, 'FINISHED')) IN ('FINISHED', 'OK')
             AND sm.hairpin_count IS NOT NULL
         """
 
@@ -470,6 +471,7 @@ class ModelTrainer:
             INNER JOIN stages_metadata sm
                 ON (sr.rally_id || '_ss' || sr.stage_number) = sm.stage_id
             WHERE sr.time_seconds > 0
+            AND UPPER(COALESCE(sr.status, 'FINISHED')) IN ('FINISHED', 'OK')
         """)
         training_data_count = cursor.fetchone()[0]
         conn.close()

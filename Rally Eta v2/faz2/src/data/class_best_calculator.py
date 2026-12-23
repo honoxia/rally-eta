@@ -64,6 +64,7 @@ class ClassBestTimeCalculator:
                     WHERE (stage_id = ? OR (rally_id = ? AND stage_number = ?))
                       AND COALESCE(normalized_class, car_class) = ?
                       AND time_seconds > 0
+                      AND UPPER(COALESCE(status, 'FINISHED')) IN ('FINISHED', 'OK')
                 ),
                 summary AS (
                     SELECT
@@ -131,6 +132,7 @@ class ClassBestTimeCalculator:
                     WHERE (stage_id = ? OR (rally_id = ? AND stage_number = ?))
                       AND COALESCE(normalized_class, car_class) IS NOT NULL
                       AND time_seconds > 0
+                      AND UPPER(COALESCE(status, 'FINISHED')) IN ('FINISHED', 'OK')
                 ),
                 summary AS (
                     SELECT
