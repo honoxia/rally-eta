@@ -39,3 +39,6 @@ output.txt
 data/raw/*.csv
 data/raw/*.xlsx
 data/*_backup_*.db
+
+# Yerel WhatsApp derece önbelleği (mesaj içeriği repoya gönderilmez)
+.timing-watch/

@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Canlı Derece Kontrolü</title>
+<style>
+:root{color-scheme:light;font-family:system-ui,-apple-system,sans-serif;color:#172d3b;background:#f3f6f7}*{box-sizing:border-box}body{margin:0}main{max-width:1220px;padding:36px 24px;margin:auto}header{display:flex;align-items:center;justify-content:space-between;gap:20px}h1{font-size:32px;letter-spacing:-1px;margin:6px 0}h2{font-size:19px;margin:0 0 16px}.eyebrow{font-size:12px;letter-spacing:2px;font-weight:700;color:#557083}.sub{color:#596e7c;line-height:1.6;margin:8px 0 24px}.pill{border-radius:30px;padding:9px 15px;background:#e1e8ec;font-size:14px;white-space:nowrap}.live{background:#d9f4e6;color:#076842}.warn{background:#fff0d4;color:#895207}.error{background:#ffe4e4;color:#a12020}.setup{background:#fff;border:1px solid #d9e2e8;border-radius:16px;padding:22px;margin-bottom:22px}.fields{display:grid;grid-template-columns:2fr 1fr 1.4fr;gap:16px}.wide{grid-column:1/-1}label{display:block;font-size:13px;color:#425969;font-weight:600}input{font:inherit;border:1px solid #bbcad4;border-radius:8px;padding:11px;width:100%;margin-top:7px;background:white;color:#172d3b}input:focus{outline:2px solid #207bb5;outline-offset:2px}.actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:18px}button{border:1px solid #b5c7d3;background:white;color:#213f52;border-radius:8px;padding:11px 17px;font:600 14px system-ui;cursor:pointer}button.primary{background:#164c68;color:white;border-color:#164c68}button:disabled{opacity:.45;cursor:default}.hint{font-size:13px;color:#5f7482;line-height:1.6}.cards{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin:22px 0}.card{background:white;border:1px solid #d9e2e8;border-radius:12px;padding:18px}.card strong{display:block;font-size:32px}.card span{font-size:13px;color:#5c6e7b}.green{color:#087549}.red{color:#b52c36}.amber{color:#9a650c}.notices>div{border-radius:9px;padding:13px 16px;margin:10px 0;line-height:1.6}.stagebar{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:26px;flex-wrap:wrap}.stagebar h2{margin:0}.wrap{overflow:auto;border:1px solid #d9e2e8;border-radius:12px;background:white;margin-top:16px}table{border-collapse:collapse;width:100%;text-align:left;white-space:nowrap}th{background:#eaf0f3;font-size:12px;color:#4b6474}th,td{padding:15px;border-bottom:1px solid #e8eef1}td{font-size:14px}td:nth-child(3),td:nth-child(4),td:nth-child(5){font-variant-numeric:tabular-nums}.status{padding:5px 9px;border-radius:6px;font-size:12px;background:#edf1f4}.ok{color:#066942;background:#dff5e9}.different,.conflict{color:#a31f28;background:#ffe3e5}.tosfed_wait,.tosfed_status{color:#855306;background:#fff0d2}.empty{padding:35px;text-align:center;color:#617b8a;white-space:normal}.filter{display:flex;align-items:center;gap:7px;font-weight:400}.filter input{width:auto;margin:0}footer{font-size:12px;color:#657b89;line-height:1.7;margin-top:20px}details{margin-top:18px}summary{cursor:pointer;font-size:13px;color:#45657b}a{color:#165c85}.hidden{display:none}@media(max-width:760px){main{padding:22px 14px}.fields{grid-template-columns:1fr}.wide{grid-column:auto}.cards{grid-template-columns:1fr 1fr}h1{font-size:26px}header{align-items:flex-start}.card{padding:14px}}@media print{.setup,.actions,.filter{display:none}main{padding:0}.wrap{overflow:visible}th,td{padding:8px}}
+</style></head><body><main>
+<header><div><div class="eyebrow">YARIŞ GÜNÜ · DERECE DOĞRULAMA</div><h1>WhatsApp ↔ TOSFED</h1></div><span id="connection" class="pill">Hazır</span></header>
+<p class="sub">Gelen finiş derecelerini araç numarası ve etapla eşleştir. Farkları anında gör.</p>
+<section class="setup"><h2>Takip edilecek etap</h2><form id="setup"><div class="fields">
+<label class="wide">TOSFED yarış sonuç adresi<input id="url" type="url" required value="https://www.tosfedsonuc.org.tr/yaris/224/ralli_etap_sonuclari/"></label>
+<label>WhatsApp grubunun tam adı<input id="group" required maxlength="200" value="ÖE1/4 PO Maxima Neticeler"></label>
+<label>Etap numarası<input id="stage" type="number" required min="1" max="100" value="1"></label>
+<label>Bu saatten sonraki mesajlar<input id="since" type="datetime-local" required></label>
+<label>Bitiş saati (isteğe bağlı)<input id="until" type="datetime-local"></label>
+</div><p class="hint">ÖE1/4 gibi ortak gruplarda etap değiştirirken başlangıç saatini yeni etabın başlangıcına ayarla. Yalnızca seçilen tarihin mesajları alınır. Safari’de bu grup açık kalmalı.</p>
+<div class="actions"><button class="primary" id="start" type="submit">Takibi başlat / değişiklikleri uygula</button><button id="pause" type="button" disabled>Duraklat</button><button id="refresh" type="button" disabled>Şimdi kontrol et</button><span class="hint">Her 30 saniyede kontrol · Ekran kendiliğinden yenilenir</span></div></form>
+<div id="form-error" class="hint red" role="alert"></div>
+<details><summary>İlk kurulum ve okuma kapsamı</summary><p class="hint">Safari → Ayarlar → İleri Düzey → web geliştiricileri için özellikleri göster. Ardından Geliştirici bölümünde “Apple Events’ten JavaScript’e İzin Ver” seçeneğini aç. macOS Safari erişimi sorarsa izin ver.<br>Okuyucu, açık grubun tarayıcıya yüklenmiş metin mesajlarını toplar. Önceki dereceleri almak için WhatsApp’ta ilgili mesajlara yukarı kaydırıp “Şimdi kontrol et” düğmesine bas, ardından grubun en altına dön. Fotoğraflar okunmaz. Start saatleri derece sayılmaz. Okunan dereceler bu Mac’te saklanır; mesaj gönderilmez.<br>Aynı araç için farklı dereceler “WhatsApp çelişkisi” olarak işaretlenir. Düzenlenen mesajlar yeniden göründüğünde güncellenir. Silinen veya ekrandan çıkmış mesajlar otomatik geri alınamaz. Belirsiz tarih biçimleri eşleştirilmez.</p></details>
+</section>
+<div id="notices" class="notices" aria-live="polite"></div>
+<div class="cards"><div class="card"><strong class="green" id="ok">0</strong><span>Dereceler OK</span></div><div class="card"><strong class="red" id="different">0</strong><span>Fark / çelişki</span></div><div class="card"><strong class="amber" id="waiting">0</strong><span>TOSFED bekleniyor / durum</span></div><div class="card"><strong id="wa-wait">0</strong><span>WhatsApp derecesi bekleniyor</span></div></div>
+<div class="stagebar"><h2 id="stage-title">Etap seçip takibi başlat</h2><label class="filter"><input id="problems" type="checkbox">Yalnızca farkları ve bekleyenleri göster</label></div>
+<p id="times" class="hint">Henüz kontrol yapılmadı.</p>
+<div class="wrap"><table><thead><tr><th>Araç</th><th>Pilot</th><th>WhatsApp</th><th>TOSFED</th><th>Fark</th><th>Durum</th></tr></thead><tbody id="rows"><tr><td colspan="6" class="empty">Takip başladığında dereceler burada görünecek.</td></tr></tbody></table></div>
+<footer>Yeşil eşleşme son başarılı okumadaki iki derecenin aynı olduğunu gösterir. Bağlantı hatasında eski tablo korunur ve yukarıda uyarı gösterilir. Bu ekran resmî sonuçları değiştirmez. Mac uyanık, Safari ve yardımcı program açık kalmalıdır.</footer>
+</main><script nonce="__TOKEN__">
+const token='__TOKEN__', $=id=>document.getElementById(id);
+let current=null, hydrated=false, lastContact=0;
+const labels={ok:'Dereceler OK',different:'Fark var',conflict:'WhatsApp çelişkisi',tosfed_wait:'TOSFED’de bekleniyor',tosfed_status:'TOSFED durumunu kontrol et',whatsapp_wait:'WhatsApp bekleniyor'};
+const localNow=new Date(); localNow.setMinutes(localNow.getMinutes()-localNow.getTimezoneOffset()); $('since').value=localNow.toISOString().slice(0,10)+'T00:00';
+function notice(text,kind='warn'){const n=document.createElement('div');n.className=kind;n.textContent=text;$('notices').append(n)}
+function stamp(s){return s?new Date(s).toLocaleTimeString('tr-TR'):'—'}
+function render(s){
+ current=s; $('notices').replaceChildren();
+ if(s.wa_error)notice('WhatsApp: '+s.wa_error,'error');
+ if(s.tos_error)notice('TOSFED: '+s.tos_error,'error');
+ if(s.storage_error)notice(s.storage_error);
+ if(s.ignored)notice(s.ignored+' mesajın tarihi veya kimliği okunamadığı için kontrol dışında bırakıldı.');
+ const old=[s.wa_at,s.tos_at].some(t=>t&&Date.now()-new Date(t).getTime()>90000);
+ const connected=s.running&&!s.wa_error&&!s.tos_error&&s.wa_at&&s.tos_at&&!old;
+ if(old&&s.running)notice('Son başarılı okuma 90 saniyeden eski. Aşağıdaki dereceler güncel olmayabilir.');
+ $('connection').className='pill '+(connected?'live':s.running?'warn':'');
+ $('connection').textContent=connected?'● Canlı':s.running?'Kontrol / bağlantı bekleniyor':s.config?'Duraklatıldı':'Hazır';
+ $('pause').disabled=!s.running; $('refresh').disabled=!s.running;
+ $('stage-title').textContent=s.stage_name||(s.config?'ÖE'+s.config.stage+' · '+s.config.group:'Etap seçip takibi başlat');
+ $('times').textContent='Son başarılı okuma · WhatsApp '+stamp(s.wa_at)+' · TOSFED '+stamp(s.tos_at);
+ if(!hydrated&&s.config){for(const key of ['url','group','stage','since','until'])$(key).value=s.config[key]||'';hydrated=true}
+ const count=k=>s.rows.filter(r=>k.includes(r.status)).length;
+ $('ok').textContent=count(['ok']);$('different').textContent=count(['different','conflict']);$('waiting').textContent=count(['tosfed_wait','tosfed_status']);$('wa-wait').textContent=count(['whatsapp_wait']);
+ $('rows').replaceChildren();
+ const rows=s.rows.filter(r=>!$('problems').checked||r.status!=='ok');
+ for(const r of rows){const tr=document.createElement('tr');
+  const delta=r.difference_ms===null?'—':(r.difference_ms>0?'+':'')+(r.difference_ms/1000).toFixed(3).replace(/0+$/,'').replace(/\.$/,'')+' sn';
+  for(const v of ['#'+r.car,r.driver||'—',r.whatsapp||'—',r.official||'—',delta]){const td=document.createElement('td');td.textContent=v;tr.append(td)}
+  const td=document.createElement('td'),span=document.createElement('span');span.className='status '+r.status;span.textContent=labels[r.status];td.append(span);tr.append(td);$('rows').append(tr);
+ }
+ if(!rows.length){const tr=document.createElement('tr'),td=document.createElement('td');td.colSpan=6;td.className='empty';td.textContent=s.rows.length?'Bu filtrede gösterilecek derece yok.':'Henüz karşılaştırılacak derece yok. Grup, tarih ve etap seçimini kontrol edin.';tr.append(td);$('rows').append(tr)}
+}
+async function api(path,body){const response=await fetch(path,{method:body?'POST':'GET',headers:{'X-Watch-Token':token,'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{}),signal:AbortSignal.timeout(5000)});const data=await response.json();if(!response.ok)throw Error(data.error||'Yerel bağlantı kurulamadı.');return data}
+async function poll(){try{const state=await api('/api/state');lastContact=Date.now();render(state)}catch(e){$('connection').className='pill error';$('connection').textContent='Bağlantı kesildi';$('notices').replaceChildren();notice('Yardımcı programa ulaşılamıyor. Terminal penceresini ve Mac’in uyanık olduğunu kontrol edin. Tablo son okunan değerleri gösteriyor.','error')}}
+$('setup').addEventListener('submit',async e=>{e.preventDefault();$('form-error').textContent='';const data={};for(const key of ['url','group','stage','since','until'])data[key]=$(key).value;try{await api('/api/start',data);hydrated=true;await poll()}catch(e){$('form-error').textContent=e.message}});
+for(const action of ['pause','refresh'])$(action).addEventListener('click',async()=>{try{await api('/api/'+action,{});await poll()}catch(e){$('form-error').textContent=e.message}});
+$('problems').addEventListener('change',()=>{if(current)render(current)});
+(async function loop(){await poll();setTimeout(loop,2000)})();
+</script></body></html>

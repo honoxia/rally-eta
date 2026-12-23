@@ -232,6 +232,8 @@ class StartlistParser:
                 hmap['no'] = i
             elif text in ['yarışmacı', 'yarismaci', 'takım', 'takim', 'team']:
                 hmap['yarismaci'] = i
+            elif re.fullmatch(r'pilot\s*/\s*co[- ]pilot', text):
+                hmap['pilot'] = hmap['copilot'] = i
             elif text in ['pilot', 'sürücü', 'surucu', 'driver']:
                 hmap['pilot'] = i
             elif 'co' in text or 'yardımcı' in text or 'navigator' in text:
@@ -272,7 +274,7 @@ class StartlistParser:
                 # img tag'lerini kaldir (bayrak ikonlari)
                 for img in pilot_cell.find_all('img'):
                     img.decompose()
-                driver_name = pilot_cell.get_text(strip=True)
+                driver_name = pilot_cell.get_text('\n', strip=True)
                 # Birden fazla isim varsa (satir ici) ilkini al
                 lines = [l.strip() for l in driver_name.split('\n') if l.strip()]
                 driver_name = lines[0] if lines else driver_name
@@ -284,9 +286,12 @@ class StartlistParser:
                 copilot_cell = cells[copilot_cell_idx]
                 for img in copilot_cell.find_all('img'):
                     img.decompose()
-                co_driver_name = copilot_cell.get_text(strip=True)
+                co_driver_name = copilot_cell.get_text('\n', strip=True)
                 lines = [l.strip() for l in co_driver_name.split('\n') if l.strip()]
-                co_driver_name = lines[0] if lines else co_driver_name
+                if copilot_cell_idx == pilot_cell_idx:
+                    co_driver_name = lines[1] if len(lines) > 1 else ''
+                else:
+                    co_driver_name = lines[0] if lines else co_driver_name
 
             # Otomobil - bazen takim ve arac ayni hucrede
             vehicle = get_cell('otomobil')
