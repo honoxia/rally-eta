@@ -166,6 +166,20 @@ class ManualCalculatorTests(unittest.TestCase):
         self.assertEqual(payload["target"]["best_time"], "15:00:000")
         self.assertEqual(payload["target"]["km"], 15.0)
 
+    def test_ss1_for_a_driver_missing_there_uses_all_other_finished_stages(self):
+        def stage(number, *times):
+            return {"stage_number": number, "stage_name": f"E{number}", "stage_length_km": 10.0, "results": [
+                {"driver_name": name, "car_class": "K3", "time_str": value} for name, value in times]}
+        rally = {"stages": [stage(1, ("Pilot B", "10:00:000"))] + [
+            stage(n, ("Pilot A", "11:00:000"), ("Pilot B", "10:00:000")) for n in range(2, 10)]}
+        payload = build_manual_payload_from_rally(rally, "Pilot A", 1, all_completed_stages=True)
+        self.assertEqual(payload["class_name"], "K3")
+        self.assertEqual([row["label"] for row in payload["references"]], [f"SS{n}: E{n}" for n in range(2, 10)])
+        result = calculate_manual_stage_estimate(payload["references"], payload["target"])
+        self.assertAlmostEqual(result.percentage_prediction_seconds, 660.0)
+        with self.assertRaisesRegex(ValueError, "SS1 öncesinde"):
+            build_manual_payload_from_rally(rally, "Pilot A", 1)
+
     def test_build_manual_payload_requires_same_class_target_best(self):
         rally_data = {
             "stages": [

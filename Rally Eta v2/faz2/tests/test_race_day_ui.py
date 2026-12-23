@@ -106,6 +106,43 @@ class RaceDayUITests(unittest.TestCase):
                 app.run()
                 self.assertTrue(any("Km Bazlı" in item.value for item in app.markdown))
 
+    def test_ss1_time_for_a_driver_who_did_not_finish_it(self):
+        def rally():
+            data = rally_fixture(8)
+            data["stages"][0]["results"].pop(0)  # Pilot A has no SS1 result.
+            data["suggested_stage"] = 1
+            return data
+
+        app = AppTest.from_string("from pages.operations import render_decision\nrender_decision()", default_timeout=30)
+        app.session_state["operation_rally_data"] = rally()
+        app.session_state["operation_loaded_url"] = app.session_state["operation_url"] = URL
+        app.run()
+        with patch("pages.operations.get_prediction_service", side_effect=RuntimeError("no database")):
+            app.button(key="operation_calculate").click().run()
+            self.assert_healthy(app)
+            self.assertEqual(app.radio(key="operation_selected_method").options,
+                             ["Km Bazlı", "Yüzde Bazlı", "Saha Bazlı"])
+            self.assertEqual({item.label: item.value for item in app.metric}["Yüzde Bazlı"], "10:10:000")
+            self.assertTrue(any("SS2: Etap 2" in c.value and "SS9: Etap 9" in c.value for c in app.caption))
+            app.toggle(key="operation_all_stages").set_value(False).run()
+            self.assertTrue(any("yeniden hesaplayın" in w.value for w in app.warning))
+            app.button(key="operation_calculate").click().run()
+            self.assertTrue(app.error)
+
+        app = AppTest.from_string("from pages.prediction import _render_single_prediction\n_render_single_prediction()",
+                                  default_timeout=30)
+        app.session_state["manual_auto_rally_data"] = rally()
+        app.run()
+        app.button(key="manual_auto_calculate").click().run()
+        self.assert_healthy(app)
+        self.assertEqual(app.session_state["manual_calc_result"].used_stage_count, 8)
+        self.assertEqual(app.number_input(key="manual_ref_8_km").value, 10.0)
+        self.assertFalse(any("Girdiler değişti" in item.value for item in app.info))
+        app.button(key="manual_calc_clear").click().run()
+        self.assert_healthy(app)
+        self.assertEqual(app.number_input(key="manual_ref_6_km").value, 0.0)
+        self.assertFalse([n for n in app.number_input if n.key == "manual_ref_7_km"])
+
     def test_unpublished_results_show_information_instead_of_connection_error(self):
         for module, render, key in (
             ("operations", "render_decision", "operation_fetch"),

@@ -82,7 +82,7 @@ def build_manual_payload_from_rally(
     if not target_stage:
         raise ValueError(f"Hedef etap bulunamadı: SS{target_stage_number}")
 
-    class_name = _find_driver_raw_class(stages, driver_name, int(target_stage_number))
+    class_name = find_driver_raw_class(stages, driver_name, int(target_stage_number))
     if not class_name:
         raise ValueError(f"{driver_name} için ham sınıf bilgisi bulunamadı.")
 
@@ -383,17 +383,19 @@ def _has_reference_input(km: float | None, best_input: str, driver_input: str) -
     return bool((km and km > 0) or best_input or driver_input)
 
 
-def _find_driver_raw_class(
+def find_driver_raw_class(
     stages: Sequence[Mapping[str, Any]],
     driver_name: str,
     target_stage_number: int,
 ) -> str:
-    eligible = [
-        stage
-        for stage in stages
-        if int(stage.get("stage_number") or 0) <= target_stage_number
-    ]
-    for stage in reversed(eligible):
+    """Raw class from the target or the nearest earlier stage, else the next later one.
+
+    A driver who did not finish SS1 is only listed on the later stages.
+    """
+    ordered = sorted(stages, key=lambda stage: int(stage.get("stage_number") or 0))
+    earlier = [stage for stage in ordered if int(stage.get("stage_number") or 0) <= target_stage_number]
+    later = [stage for stage in ordered if int(stage.get("stage_number") or 0) > target_stage_number]
+    for stage in [*reversed(earlier), *later]:
         for result in stage.get("results") or []:
             if str(result.get("driver_name") or "").strip() != driver_name.strip():
                 continue

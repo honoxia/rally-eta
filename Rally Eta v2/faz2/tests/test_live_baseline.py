@@ -118,6 +118,8 @@ class LiveBaselineTests(unittest.TestCase):
         self.assertAlmostEqual(estimate_field_for_driver(rally, 'A.', 3).seconds, 330.0, places=1)
         self.assertEqual(estimate_field_for_driver(rally, 'A', 3).reference_count, 2)
         self.assertIsNone(estimate_field_for_driver(rally, 'A', 1))
+        everything = estimate_field_for_driver(rally, 'A', 1, all_completed_stages=True)
+        self.assertEqual(everything.reference_count, 2)  # SS2 and SS4; A has no SS3 time.
 
 
 if __name__ == '__main__':

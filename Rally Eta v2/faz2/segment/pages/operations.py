@@ -17,6 +17,7 @@ from shared.ui_components import (
 )
 from src.prediction.manual_calculator import (
     build_manual_payload_from_rally,
+    find_driver_raw_class,
     calculate_manual_stage_estimate,
     format_manual_time,
 )
@@ -30,7 +31,7 @@ MAX_REFERENCE_STAGES = 6
 
 
 @retain_widgets('operation_view', 'operation_url', 'operation_target_stage', 'operation_driver',
-                'operation_surface', 'operation_selected_method', 'operation_rationale')
+                'operation_surface', 'operation_all_stages', 'operation_selected_method', 'operation_rationale')
 def render():
     view = st.radio('Görünüm', ['Canlı Yarış', 'Tek Pilot / Karar'], horizontal=True, key='operation_view')
     if view == 'Canlı Yarış':
@@ -123,7 +124,13 @@ def render_decision():
     )
 
     target_stage = _find_stage(stages, target_stage_number)
-    raw_class = _find_driver_class(stages, driver_name, target_stage_number)
+    raw_class = find_driver_raw_class(stages, driver_name, int(target_stage_number))
+    st.session_state.setdefault("operation_all_stages", True)
+    all_stages = st.toggle(
+        "Biten tüm etapları kullan (hedef etap hariç)",
+        key="operation_all_stages",
+        help="Kapalıyken yalnızca hedeften önceki son 6 etap kullanılır; 1. etapta hesap yapılamaz.",
+    )
     context_cols = st.columns(3)
     context_cols[0].metric("Ham Sınıf", raw_class or "Bulunamadı")
     context_cols[1].metric("Hedef Mesafe", f"{float(target_stage.get('stage_length_km') or 0):.2f} km")
@@ -135,6 +142,7 @@ def render_decision():
         int(target_stage_number),
         driver_name,
         surface,
+        all_stages,
     )
     if st.button(
         "Yöntemleri Hesapla",
@@ -149,6 +157,7 @@ def render_decision():
             raw_class=raw_class,
             target_stage_number=target_stage_number,
             surface=surface,
+            all_stages=all_stages,
             signature=current_signature,
         )
         calculation = st.session_state.get("operation_calculation")
@@ -158,7 +167,7 @@ def render_decision():
         st.info("Km, yüzde, saha bazlı ve model/baz tahmin sonuçları için hesaplamayı başlatın.")
         return
     if calculation.get("signature") != current_signature:
-        st.warning("Hedef etap, pilot veya zemin değişti. Sonuçları yeniden hesaplayın.")
+        st.warning("Hedef etap, pilot, zemin veya etap seçeneği değişti. Sonuçları yeniden hesaplayın.")
         return
 
     st.markdown("### 3. Yöntem Karşılaştırması")
@@ -244,6 +253,7 @@ def _calculate_methods(
     raw_class,
     target_stage_number,
     surface,
+    all_stages,
     signature,
 ) -> None:
     calculation = {
@@ -259,6 +269,7 @@ def _calculate_methods(
             driver_name,
             target_stage_number,
             max_reference_stages=MAX_REFERENCE_STAGES,
+            all_completed_stages=all_stages,
         )
         manual_result = calculate_manual_stage_estimate(
             reference_rows=manual_payload["references"],
@@ -278,7 +289,8 @@ def _calculate_methods(
     except ValueError as exc:
         calculation["errors"].append(f"Manuel yöntemler: {exc}")
 
-    field = estimate_field_for_driver(rally_data, driver_name, target_stage_number)
+    field = estimate_field_for_driver(
+        rally_data, driver_name, target_stage_number, all_completed_stages=all_stages)
     if field:
         calculation["field_result"] = field
         calculation["field_seconds"] = field.seconds
@@ -377,6 +389,8 @@ def _render_method_results(calculation) -> dict:
     if manual_result:
         for warning in manual_result.warnings:
             st.warning(warning)
+        used = [item.label for item in manual_result.reference_details]
+        st.caption("Km ve yüzde hesabında kullanılan etaplar: " + ", ".join(used))
 
     payload = calculation.get("manual_payload")
     if payload:
@@ -441,16 +455,3 @@ def _stage_label(stage) -> str:
     number = int(stage.get("stage_number") or 0)
     name = str(stage.get("stage_name") or "").strip()
     return f"SS{number}: {name}" if name else f"SS{number}"
-
-
-def _find_driver_class(stages, driver_name, target_stage_number) -> str:
-    eligible = [
-        stage for stage in stages if int(stage.get("stage_number") or 0) <= int(target_stage_number)
-    ]
-    for stage in reversed(eligible):
-        for result in stage.get("results") or []:
-            if str(result.get("driver_name") or "").strip() == driver_name:
-                raw_class = str(result.get("car_class") or "").strip()
-                if raw_class:
-                    return raw_class
-    return ""

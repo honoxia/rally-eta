@@ -688,6 +688,26 @@ CUSTOM_CSS = """
         }
     }
 
+    /* The base theme is light; its dark label text is unreadable on this background. */
+    [data-testid="stMain"] [data-testid="stWidgetLabel"] p,
+    [data-testid="stMain"] [data-testid="stCheckbox"] label p {
+        color: var(--text-soft) !important;
+    }
+
+    [data-testid="stMain"] [data-testid="stWidgetLabel"] svg {
+        color: var(--text-muted);
+    }
+
+    [data-testid="stHeader"] {
+        background: transparent;
+    }
+
+    [data-testid="stExpander"] summary,
+    [data-testid="stExpander"] summary:hover {
+        background: transparent !important;
+        color: var(--text-main) !important;
+    }
+
     @media (prefers-reduced-motion: reduce) {
         .stButton > button,
         .stDownloadButton > button,

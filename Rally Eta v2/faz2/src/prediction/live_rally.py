@@ -120,8 +120,8 @@ def _canonicalize_driver_names(rally_data):
     return rally
 
 
-def estimate_field_for_driver(rally_data, driver_name, target_stage_number):
-    """Whole-field estimate from the stages before the target, or None."""
+def estimate_field_for_driver(rally_data, driver_name, target_stage_number, *, all_completed_stages=False):
+    """Whole-field estimate from the earlier (or all other) stages, or None."""
     car = next((_car_number_key(r.get('car_number')) for s in rally_data.get('stages', [])
                 for r in s.get('results', [])
                 if r.get('driver_name') == driver_name and _car_number_key(r.get('car_number'))[0] == 0), None)
@@ -143,7 +143,8 @@ def estimate_field_for_driver(rally_data, driver_name, target_stage_number):
             if seconds is not None:
                 times[number][driver] = seconds
     target = int(target_stage_number)
-    return estimate_field_time(times, classes, name, target, [n for n in times if n < target], courses)
+    references = [n for n in times if (n != target if all_completed_stages else n < target)]
+    return estimate_field_time(times, classes, name, target, references, courses)
 
 
 def calculate_rally_tables(rally_data, prediction_service=None, *, retrospective_stage1=False,

@@ -49,6 +49,11 @@ from src.prediction.manual_calculator import (
 MANUAL_REFERENCE_STAGE_COUNT = 6
 
 
+def _manual_row_count() -> int:
+    """Form rows; grows when more finished stages are filled in from a rally."""
+    return max(MANUAL_REFERENCE_STAGE_COUNT, int(st.session_state.get("manual_ref_rows", 0)))
+
+
 def render():
     """Tahmin sayfasini render et."""
     render_page_header(
@@ -615,7 +620,7 @@ def _render_single_prediction():
     """Komiser odakli manuel hesap bolumu."""
     st.subheader("Manuel Hesap")
     st.caption(
-        "Önceki etap verilerine göre hedef etap için manuel tahmin hesaplanır. "
+        "Pilotun diğer etaplardaki derecelerine göre hedef etap için manuel tahmin hesaplanır. "
         "Aynı sınıfın best dereceleri kullanılmalıdır."
     )
     st.info(
@@ -642,7 +647,7 @@ def _render_single_prediction():
     header_cols[3].markdown("**Pilot Süresi**")
 
     reference_rows = []
-    for index in range(1, MANUAL_REFERENCE_STAGE_COUNT + 1):
+    for index in range(1, _manual_row_count() + 1):
         row_cols = st.columns([1.0, 1.0, 1.2, 1.2])
         row_label = st.session_state.get(f"manual_ref_{index}_label", f"Etap {index}")
         row_cols[0].markdown(f"**{row_label}**")
@@ -825,6 +830,12 @@ def _render_manual_url_import():
             drivers,
             key="manual_auto_driver",
         )
+        st.session_state.setdefault("manual_auto_all_stages", True)
+        all_stages = st.toggle(
+            "Biten tüm etapları kullan (hedef etap hariç)",
+            key="manual_auto_all_stages",
+            help="Kapalıyken yalnızca hedeften önceki son 6 etap kullanılır; 1. etapta hesap yapılamaz.",
+        )
 
         if st.button(
             "Verileri Doldur ve Otomatik Hesapla",
@@ -838,6 +849,7 @@ def _render_manual_url_import():
                     driver_name=driver_name,
                     target_stage_number=target_stage_number,
                     max_reference_stages=MANUAL_REFERENCE_STAGE_COUNT,
+                    all_completed_stages=all_stages,
                 )
                 _apply_manual_url_payload(payload)
                 calculation_payload = {
@@ -872,7 +884,8 @@ def _apply_manual_url_payload(payload):
     """Otomatik eslesen verileri manuel form widget anahtarlarina aktar."""
     st.session_state["manual_calc_class"] = payload["class_name"]
     references = payload["references"]
-    for index in range(1, MANUAL_REFERENCE_STAGE_COUNT + 1):
+    st.session_state["manual_ref_rows"] = len(references)
+    for index in range(1, _manual_row_count() + 1):
         reference = references[index - 1] if index <= len(references) else None
         st.session_state[f"manual_ref_{index}_label"] = (
             reference["label"] if reference else f"Etap {index}"
@@ -963,7 +976,7 @@ def _reset_manual_calculator_state():
         "manual_target_km": 0.0,
         "manual_target_best": "",
     }
-    for index in range(1, MANUAL_REFERENCE_STAGE_COUNT + 1):
+    for index in range(1, _manual_row_count() + 1):
         defaults[f"manual_ref_{index}_label"] = f"Etap {index}"
         defaults[f"manual_ref_{index}_km"] = 0.0
         defaults[f"manual_ref_{index}_best"] = ""
@@ -972,6 +985,7 @@ def _reset_manual_calculator_state():
     for key, value in defaults.items():
         st.session_state[key] = value
 
+    st.session_state.pop("manual_ref_rows", None)
     st.session_state.pop("manual_calc_result", None)
     st.session_state.pop("manual_calc_payload", None)
 
