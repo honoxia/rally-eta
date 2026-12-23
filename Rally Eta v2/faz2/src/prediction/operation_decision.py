@@ -38,8 +38,8 @@ def save_operation_decision(db_path: str, decision: Mapping[str, Any]) -> int:
                 rally_id, rally_name, stage_id, stage_number, stage_name,
                 driver_name, raw_class, selected_method, selected_time_seconds,
                 selected_time_str, km_based_seconds, percentage_seconds,
-                ml_seconds, reference_stage_count, rationale, source_url
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ml_seconds, reference_stage_count, rationale, source_url, field_seconds
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             [
                 values["rally_id"],
@@ -58,6 +58,7 @@ def save_operation_decision(db_path: str, decision: Mapping[str, Any]) -> int:
                 int(decision.get("reference_stage_count") or 0),
                 rationale,
                 str(decision.get("source_url") or "").strip(),
+                _optional_float(decision.get("field_seconds")),
             ],
         )
         conn.commit()

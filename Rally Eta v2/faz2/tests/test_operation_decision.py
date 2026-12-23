@@ -29,6 +29,7 @@ class OperationDecisionTests(unittest.TestCase):
                     "km_based_seconds": 914.0,
                     "percentage_seconds": 915.5,
                     "ml_seconds": 917.0,
+                    "field_seconds": 914.8,
                     "reference_stage_count": 2,
                     "rationale": "Aynı sınıftaki iki referans etapla uyumlu.",
                     "source_url": "https://sonuc.tosfed.org.tr/yaris/171/",
@@ -37,12 +38,12 @@ class OperationDecisionTests(unittest.TestCase):
 
             with sqlite3.connect(db_path) as conn:
                 row = conn.execute(
-                    """SELECT selected_method, selected_time_str, raw_class, reference_stage_count
+                    """SELECT selected_method, selected_time_str, raw_class, reference_stage_count, field_seconds
                     FROM operation_decisions WHERE decision_id = ?""",
                     [decision_id],
                 ).fetchone()
             conn.close()
-            self.assertEqual(row, ("Yüzde Bazlı", "15:15:500", "K3", 2))
+            self.assertEqual(row, ("Yüzde Bazlı", "15:15:500", "K3", 2, 914.8))
         finally:
             db_path.unlink(missing_ok=True)
 

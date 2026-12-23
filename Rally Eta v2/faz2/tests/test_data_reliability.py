@@ -185,9 +185,9 @@ class PredictionReliabilityTests(DatabaseCase):
                 return super().predict_live_stage(**{**kwargs, 'lookup_cache': None})
 
         service = PredictionService(self.db)
-        with patch.object(service, '_calculate_baseline', wraps=service._calculate_baseline) as baseline:
+        with patch.object(service, '_load_live_history', wraps=service._load_live_history) as history:
             tables = calculate_rally_tables(rally, service)
-            self.assertEqual(baseline.call_count, 2)  # Once per driver, not per cell.
+            self.assertEqual(history.call_count, 1)  # Once per snapshot, not per cell.
         self.assertEqual(tables, calculate_rally_tables(rally, Uncached(self.db)))
         save_scraped_results(self.db, [result('1', 'Pilot A', 390)])
         self.assertNotEqual(calculate_rally_tables(rally, service)[4], tables[4])

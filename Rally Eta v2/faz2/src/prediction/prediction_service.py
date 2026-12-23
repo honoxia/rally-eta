@@ -8,8 +8,10 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from src.baseline.driver_performance import DriverPerformanceAnalyzer
+from src.baseline.live_baseline import calculate_live_baseline, class_rows, load_history
 from src.baseline.rally_momentum import RallyMomentumAnalyzer
 from src.data.master_schema import build_driver_id, build_stage_id, normalize_name_key, slugify
+from src.prediction.manual_calculator import parse_manual_time_input
 from src.prediction.notional_time_predictor import NotionalTimePredictor
 
 logger = logging.getLogger(__name__)
@@ -563,6 +565,10 @@ class PredictionService:
     ) -> Dict[str, Any]:
         """Predict one driver's stage time from a live rally snapshot.
 
+        The time is the fastest same-class rival's real time on that stage times
+        the driver's expected ratio. Raises BaselineUnavailable instead of
+        guessing when no rival has finished or nothing is known of the driver.
+
         ``lookup_cache`` lets a caller that predicts many cells of the same,
         unchanged ``rally_data`` share database lookups. Use a new dict per
         snapshot; never keep one across refreshes.
@@ -577,44 +583,31 @@ class PredictionService:
         )
         resolved_surface = surface or rally_data.get("surface") or "gravel"
 
-        baseline_result = _lookup(
-            lookup_cache, ("baseline", driver["driver_id"]),
-            lambda: self._calculate_baseline(driver["driver_id"]),
+        def rows_of(stage):
+            return _lookup(
+                lookup_cache, ("class_rows", int(stage.get("stage_number") or 0), normalized_class),
+                lambda: class_rows(stage, normalized_class, self._normalize_class, self._result_seconds),
+            )
+
+        baseline_result = calculate_live_baseline(
+            rally_data,
+            _lookup(lookup_cache, "history", self._load_live_history),
+            driver_name=driver_name,
+            driver_id=driver["driver_id"],
+            normalized_class=normalized_class,
+            stage_number=int(predict_stage_num),
+            surface=resolved_surface,
+            rows_of=rows_of,
         )
         baseline_ratio = baseline_result["baseline_ratio"]
-
-        from src.prediction.result_eligibility import is_reference_result
-
-        def build_previous_stages():
-            stages = [
-                {**s, 'results': [dict(r) for r in s.get('results', []) if is_reference_result(r)]}
-                for s in rally_data.get("stages", [])
-                if int(s.get("stage_number", 0) or 0) < int(predict_stage_num)
-            ]
-            for stage in stages:
-                for result in stage.get("results", []):
-                    if not result.get("time_seconds"):
-                        result["time_seconds"] = self._parse_time_str(result.get("time_str", ""))
-            return stages
-
-        previous_stages = _lookup(lookup_cache, ("previous", int(predict_stage_num)), build_previous_stages)
-
-        try:
-            momentum_result = RallyMomentumAnalyzer(self.db_path).calculate_momentum_from_live_data(
-                stages_data=previous_stages,
-                driver_name=driver_name,
-                normalized_class=normalized_class,
-                driver_baseline=baseline_ratio,
-            )
-            momentum_factor = momentum_result["momentum_factor"]
-        except Exception as exc:
-            momentum_result = {"status": f"Hesaplanamadi ({exc})", "momentum": 0.0, "stages_analyzed": 0}
-            momentum_factor = 1.0
-
-        surface_adj = _lookup(
-            lookup_cache, ("surface", driver["driver_id"], normalized_class, resolved_surface),
-            lambda: self._calculate_surface_adjustment(driver["driver_id"], normalized_class, resolved_surface),
-        )
+        momentum_factor = baseline_result["rally_factor"]
+        surface_adj = baseline_result["surface_adj"]
+        stages_analyzed = baseline_result["stages_analyzed"]
+        momentum_result = {
+            "stages_analyzed": stages_analyzed,
+            "status": f"Bu yarıştan {stages_analyzed} etap kullanıldı" if stages_analyzed
+            else "Bu yarışta önceki derece yok; yalnızca pilot geçmişi kullanıldı",
+        }
 
         stage_data = next(
             (stage for stage in rally_data.get("stages", []) if int(stage.get("stage_number", 0) or 0) == int(predict_stage_num)),
@@ -656,13 +649,8 @@ class PredictionService:
                 surface=stage_context["surface"],
             )
 
-        final_ratio = float(_clip(baseline_ratio * momentum_factor * surface_adj * geometric_correction, 1.0, 1.8))
-        reference_time, _adjusted_speed, _geo_difficulty = self._calculate_reference_time(
-            stage_context["stage_length_km"],
-            stage_context["surface"],
-            normalized_class,
-            geo_features if geo_assessment["trusted"] else None,
-        )
+        reference_time = baseline_result["class_best_seconds"]
+        final_ratio = float(baseline_result["ratio"] * geometric_correction)
         predicted_time = reference_time * final_ratio
         predicted_speed = (stage_context["stage_length_km"] / predicted_time) * 3600 if predicted_time > 0 else 0.0
         confidence_score = self._calculate_confidence(baseline_result, momentum_result, geo_mode, surface_adj)
@@ -696,7 +684,9 @@ class PredictionService:
                 geometry_trusted=geo_assessment["trusted"],
                 extra_flags=geo_assessment["flags"],
             ),
-            "model_version": "prediction_service_live_v1",
+            "model_version": "prediction_service_live_v2",
+            "stages_analyzed": stages_analyzed,
+            "history_rallies": baseline_result["data_points"],
             "explanation": self._build_simple_explanation(
                 driver_name=driver["driver_name"],
                 stage_name=stage_context["stage_name"],
@@ -811,6 +801,20 @@ class PredictionService:
         if surface:
             context["surface"] = surface
         return context
+
+    def _load_live_history(self) -> Dict[str, Any]:
+        conn = self._connect()
+        try:
+            return load_history(conn)
+        finally:
+            conn.close()
+
+    @staticmethod
+    def _result_seconds(result: Dict[str, Any]) -> float:
+        try:
+            return parse_manual_time_input(result.get("time_str", ""))
+        except ValueError:
+            return float(result.get("time_seconds") or 0)
 
     def _calculate_baseline(self, driver_id: str) -> Dict[str, Any]:
         perf_analyzer = DriverPerformanceAnalyzer(self.db_path)

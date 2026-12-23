@@ -164,6 +164,7 @@ class RaceDayUITests(unittest.TestCase):
                     app.button(key="operation_calculate").click().run()
                 self.assert_healthy(app)
                 self.assertIn(label, app.radio(key="operation_selected_method").options)
+                self.assertIn("Saha Bazlı", app.radio(key="operation_selected_method").options)
                 if mode == "baseline_only":
                     self.assertNotIn("ML Tahmini", app.radio(key="operation_selected_method").options)
                     self.assertTrue(any("ML modeli kullanılmadı" in item.value for item in app.warning))

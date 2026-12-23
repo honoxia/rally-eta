@@ -22,7 +22,7 @@ from shared.data_loaders import get_kml_files
 from shared.ui_components import apply_custom_css, show_db_status_sidebar
 
 
-SCHEMA_RUNTIME_VERSION = 2
+SCHEMA_RUNTIME_VERSION = 3
 
 # ========== PAGE CONFIG ==========
 st.set_page_config(

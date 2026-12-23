@@ -58,6 +58,15 @@ or prediction-log rows. The existing `Tek Pilot / Karar` view remains available
 for explicitly recording an official choice. If a refresh fails, the last
 successful table stays visible with a warning.
 
+### Baz Tahmin
+
+`Baz Tahmin` is the fastest same-class rival's real time on the stage times the
+driver's expected ratio. That ratio blends earlier rallies (adjusted to the surface
+once) with this rally's previous stages. It works from the driver's first stage and
+stays empty until a rival has finished. Assigned super-rally times are never part of
+a driver's history. The history comes from the local database, which is not in git:
+copy `data/raw/rally_results.db` to each computer.
+
 ## Manual Calculator
 
 The `Manuel Hesap` module is designed for fast in-app fallback calculations without opening Excel.

@@ -19,6 +19,7 @@ from shared.config import get_db_path, get_model_dir, get_model_path, PROJECT_RO
 from shared.db_helpers import get_database_info
 from shared.data_loaders import get_driver_list
 from shared.services import get_prediction_service
+from src.baseline.live_baseline import BaselineUnavailable
 from src.scraper.tosfed_sonuc_scraper import ResultsNotPublishedError
 from shared.ui_components import (
     render_page_header,
@@ -332,6 +333,8 @@ def _render_live_prediction():
                 with st.expander("Detayli Aciklama", expanded=True):
                     st.markdown(result.get('explanation', ''))
 
+            except BaselineUnavailable as e:
+                st.info(str(e))
             except Exception as e:
                 st.error(f"Tahmin hatasi: {e}")
                 import traceback

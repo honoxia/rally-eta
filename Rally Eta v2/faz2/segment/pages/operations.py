@@ -11,7 +11,6 @@ from shared.config import SURFACE_TYPES, get_db_path
 from shared.services import get_prediction_service
 from shared.race_selection import retain_widgets
 from shared.ui_components import (
-    format_confidence_label,
     format_surface_label,
     render_page_header,
     show_html_table,
@@ -21,6 +20,8 @@ from src.prediction.manual_calculator import (
     calculate_manual_stage_estimate,
     format_manual_time,
 )
+from src.baseline.live_baseline import BaselineUnavailable
+from src.prediction.live_rally import FIELD_GRADE_LABELS, estimate_field_for_driver
 from src.prediction.operation_decision import save_operation_decision
 from src.scraper.tosfed_sonuc_scraper import ResultsNotPublishedError
 
@@ -154,7 +155,7 @@ def render_decision():
 
     calculation = st.session_state.get("operation_calculation")
     if not calculation:
-        st.info("Km bazlı, yüzde bazlı ve model/baz tahmin sonuçları için hesaplamayı başlatın.")
+        st.info("Km, yüzde, saha bazlı ve model/baz tahmin sonuçları için hesaplamayı başlatın.")
         return
     if calculation.get("signature") != current_signature:
         st.warning("Hedef etap, pilot veya zemin değişti. Sonuçları yeniden hesaplayın.")
@@ -199,6 +200,7 @@ def render_decision():
                     "selected_time_str": selected["time_str"],
                     "km_based_seconds": calculation.get("km_based_seconds"),
                     "percentage_seconds": calculation.get("percentage_seconds"),
+                    "field_seconds": calculation.get("field_seconds"),
                     "ml_seconds": calculation.get("ml_seconds"),
                     "reference_stage_count": calculation.get("reference_stage_count"),
                     "rationale": rationale,
@@ -276,6 +278,12 @@ def _calculate_methods(
     except ValueError as exc:
         calculation["errors"].append(f"Manuel yöntemler: {exc}")
 
+    field = estimate_field_for_driver(rally_data, driver_name, target_stage_number)
+    if field:
+        calculation["field_result"] = field
+        calculation["field_seconds"] = field.seconds
+        calculation.setdefault("reference_stage_count", field.reference_count)
+
     try:
         if not raw_class:
             raise ValueError("Pilotun ham sınıfı bulunamadı.")
@@ -293,10 +301,12 @@ def _calculate_methods(
             if ml_result.get("geometric_mode") == "geometric"
             else None
         )
+    except BaselineUnavailable as exc:
+        calculation["errors"].append(f"Baz tahmin: {exc}")
     except Exception as exc:
         calculation["errors"].append(f"Model/baz tahmin: {exc}")
 
-    if not calculation.get("manual_result") and not calculation.get("ml_result"):
+    if not any(calculation.get(key) for key in ("manual_result", "field_result", "ml_result")):
         st.error("Hiçbir yöntem sonuç üretemedi.")
         for error in calculation["errors"]:
             st.caption(error)
@@ -308,7 +318,8 @@ def _calculate_methods(
 
 def _render_method_results(calculation) -> dict:
     methods = {}
-    cards = st.columns(3)
+    # Two rows: four cards side by side cut the times off on small screens.
+    cards = [*st.columns(2), *st.columns(2)]
     manual_result = calculation.get("manual_result")
     if manual_result:
         methods["Km Bazlı"] = {
@@ -327,26 +338,38 @@ def _render_method_results(calculation) -> dict:
         cards[0].metric("Km Bazlı", "Kullanılamadı")
         cards[1].metric("Yüzde Bazlı", "Kullanılamadı")
 
+    field = calculation.get("field_result")
+    if field:
+        methods["Saha Bazlı"] = {"seconds": field.seconds, "time_str": format_manual_time(field.seconds)}
+        cards[2].metric("Saha Bazlı", methods["Saha Bazlı"]["time_str"])
+        cards[2].caption(
+            f"Güven {FIELD_GRADE_LABELS[field.grade]} · {field.reference_count} etap, {field.rival_count} rakip · "
+            f"aralık {format_manual_time(field.low_seconds)} – {format_manual_time(field.high_seconds)}"
+        )
+    else:
+        cards[2].metric("Saha Bazlı", "Kullanılamadı")
+
     ml_result = calculation.get("ml_result")
     if ml_result:
         uses_ml = ml_result.get("geometric_mode") == "geometric"
         method_label = "ML Tahmini" if uses_ml else "Baz Tahmin"
         methods[method_label] = {
             "seconds": float(ml_result["predicted_time_seconds"]),
-            "time_str": ml_result["predicted_time_str"],
+            "time_str": format_manual_time(ml_result["predicted_time_seconds"]),
         }
-        cards[2].metric(method_label, ml_result["predicted_time_str"])
-        cards[2].caption(
-            f"Güven {format_confidence_label(ml_result.get('confidence_level', 'MEDIUM'))} · "
-            f"oran {float(ml_result.get('predicted_ratio') or 0):.3f}"
+        cards[3].metric(method_label, methods[method_label]["time_str"])
+        cards[3].caption(
+            f"Bu yarıştan {ml_result.get('stages_analyzed') or 0} etap, geçmişten "
+            f"{ml_result.get('history_rallies') or 0} ralli · oran {float(ml_result.get('predicted_ratio') or 0):.3f}"
         )
         if not uses_ml:
             st.warning(
-                "ML modeli kullanılmadı. Baz Tahmin, pilot geçmişi, yarış içi performans "
-                "ve zemin verisine dayanır; karar kaydına bu adla yazılır."
+                "ML modeli kullanılmadı. Baz Tahmin, bu etabı bitiren en hızlı sınıf rakibinin süresini "
+                "pilotun geçmiş ve yarış içi oranıyla çarpar; karar kaydına bu adla yazılır. "
+                "Önceki etaplar varsa Saha Bazlı genelde daha yakındır."
             )
     else:
-        cards[2].metric("Model/Baz Tahmin", "Kullanılamadı")
+        cards[3].metric("Model/Baz Tahmin", "Kullanılamadı")
 
     for error in calculation.get("errors") or []:
         st.warning(error)

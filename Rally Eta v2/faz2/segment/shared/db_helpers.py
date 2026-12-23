@@ -239,7 +239,8 @@ def migrate_add_normalized_columns(db_path: Optional[str] = None):
     # 3. ratio_to_class_best ve class_position hesapla (bos olanlari)
     cursor.execute("""
         SELECT COUNT(*) FROM stage_results
-        WHERE ratio_to_class_best IS NULL AND time_seconds > 0 AND time_seconds IS NOT NULL
+        WHERE ratio_to_class_best IS NULL AND time_seconds > 0
+          AND UPPER(COALESCE(status, 'FINISHED')) IN ('FINISHED', 'OK')
     """)
     ratio_null_count = cursor.fetchone()[0]
 
@@ -250,7 +251,7 @@ def migrate_add_normalized_columns(db_path: Optional[str] = None):
             cursor.execute("""
                 SELECT DISTINCT rally_id, stage_number, COALESCE(normalized_class, car_class) as nclass
                 FROM stage_results
-                WHERE time_seconds > 0 AND time_seconds IS NOT NULL
+                WHERE time_seconds > 0 AND UPPER(COALESCE(status, 'FINISHED')) IN ('FINISHED', 'OK')
             """)
             groups = cursor.fetchall()
 
@@ -262,6 +263,7 @@ def migrate_add_normalized_columns(db_path: Optional[str] = None):
                     WHERE rally_id = ? AND stage_number = ?
                     AND COALESCE(normalized_class, car_class) = ?
                     AND time_seconds > 0
+                    AND UPPER(COALESCE(status, 'FINISHED')) IN ('FINISHED', 'OK')
                 """, [rally_id, stage_number, nclass])
                 row = cursor.fetchone()
                 if not row or not row[0]:
@@ -275,6 +277,7 @@ def migrate_add_normalized_columns(db_path: Optional[str] = None):
                     WHERE rally_id = ? AND stage_number = ?
                     AND COALESCE(normalized_class, car_class) = ?
                     AND time_seconds > 0
+                    AND UPPER(COALESCE(status, 'FINISHED')) IN ('FINISHED', 'OK')
                     AND ratio_to_class_best IS NULL
                 """, [class_best, rally_id, stage_number, nclass])
 
@@ -284,6 +287,7 @@ def migrate_add_normalized_columns(db_path: Optional[str] = None):
                     WHERE rally_id = ? AND stage_number = ?
                     AND COALESCE(normalized_class, car_class) = ?
                     AND time_seconds > 0
+                    AND UPPER(COALESCE(status, 'FINISHED')) IN ('FINISHED', 'OK')
                     ORDER BY time_seconds ASC
                 """, [rally_id, stage_number, nclass])
                 ranked_rows = cursor.fetchall()

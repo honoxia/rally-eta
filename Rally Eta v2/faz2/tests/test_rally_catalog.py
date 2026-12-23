@@ -10,7 +10,17 @@ HTML = '''<div class="card-body"><h5 class="card-title"><a href="/yaris/224/yari
 <h5 class="card-title"><a href="https://evil.example/yaris/5/yarismadetay_front/">Bad</a></h5>'''
 
 
+NEW_HTML = '''<article><div><h3 class="branch-race-name"><a class="stretched-link" href="/yaris/171/yarismadetay_front/">
+ Kocaeli Rallisi </a></h3><div class="branch-race-date"><i></i><time datetime="2025-12-05"> 05.12.2025 </time></div></div>
+<a href="/yaris/171/ralli_etap_sonuclari/">Sonuçlar</a></article><a href="/yaris/2025/ligdurumu_ralli/">Lig Durumu</a>'''
+
+
 class RallyCatalogTests(unittest.TestCase):
+    def test_redesigned_2026_page(self):
+        self.assertEqual(parse_rallies(NEW_HTML), [{
+            'id': 171, 'name': 'Kocaeli Rallisi', 'date': '05.12.2025',
+            'url': 'https://www.tosfedsonuc.org.tr/yaris/171/ralli_etap_sonuclari/'}])
+
     def test_names_dates_canonical_results_links_and_untrusted_host(self):
         races = parse_rallies(HTML)
         self.assertEqual([r['id'] for r in races], [224, 217])

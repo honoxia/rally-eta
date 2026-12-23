@@ -253,6 +253,7 @@ def ensure_results_master_tables(conn: sqlite3.Connection) -> None:
         "resolution_source": "TEXT",
     }.items():
         ensure_column(conn, "prediction_log", name, definition)
+    ensure_column(conn, "operation_decisions", "field_seconds", "REAL")
 
 
 def ensure_stage_results_columns(conn: sqlite3.Connection) -> None:

@@ -9,6 +9,7 @@ from unittest.mock import Mock, patch
 
 from streamlit.testing.v1 import AppTest
 
+from src.baseline.live_baseline import BaselineUnavailable
 from src.data.master_schema import apply_master_schema
 from src.prediction.live_rally import calculate_rally_tables, sort_stage_rows
 from src.prediction.prediction_service import PredictionService
@@ -203,7 +204,6 @@ class LiveCalculationTests(unittest.TestCase):
                 self.assertEqual(pilot_rows[1]['Gerçek Derece'], '—')
                 self.assertEqual(pilot_rows[1]['Süper Ralli Derecesi'], '11:00:000')
                 self.assertEqual(pilot_rows[2]['Referans'], 0)
-                self.assertEqual(pilot_rows[2]['Baz Tahmin'], '—')
                 self.assertEqual(pilot_rows[3]['Referans'], 1)
                 self.assertEqual(pilot_rows[3]['Km Bazlı'], '13:12:000')
                 self.assertIn('Süper ralli dereceleri hesap dışında: SS1', pilot_rows[3]['Açıklama'])
@@ -224,7 +224,8 @@ class LiveCalculationTests(unittest.TestCase):
             apply_master_schema(path)
             service = PredictionService(path)
             tables = calculate_rally_tables(fixture(), service)
-            self.assertNotEqual(tables[3][0]['Baz Tahmin'], '—')
+            self.assertNotEqual(tables[2][0]['Baz Tahmin'], '—')
+            self.assertEqual(tables[3][0]['Baz Tahmin'], '—')
             self.assertEqual(tables[1][0]['Baz Tahmin'], '—')
             self.assertEqual(tables[3][2]['Baz Tahmin'], '—')
             with closing(sqlite3.connect(path)) as conn:
@@ -232,20 +233,17 @@ class LiveCalculationTests(unittest.TestCase):
                 self.assertEqual(conn.execute('SELECT COUNT(*) FROM operation_decisions').fetchone()[0], 0)
 
 
-    def test_direct_live_prediction_filters_super_rally_before_momentum(self):
+    def test_direct_live_prediction_never_uses_a_super_rally_time(self):
         rally = fixture()
         rally['stages'][0]['results'][0].update(status='SUPER_RALLY', time_seconds=660)
         original = deepcopy(rally)
         with tempfile.TemporaryDirectory() as tmp:
             path = str(Path(tmp) / 'test.db')
             apply_master_schema(path)
-            with patch('src.prediction.prediction_service.RallyMomentumAnalyzer') as analyzer:
-                analyzer.return_value.calculate_momentum_from_live_data.return_value = {
-                    'momentum_factor': 1.0, 'stages_analyzed': 0, 'status': 'No history'}
+            # The only earlier time is assigned, so nothing is known of the driver.
+            with self.assertRaises(BaselineUnavailable):
                 PredictionService(path).predict_live_stage(
                     rally, 'Pilot A', 'K3', 2, log_prediction=False)
-                sent = analyzer.return_value.calculate_momentum_from_live_data.call_args.kwargs['stages_data']
-                self.assertEqual([r['driver_name'] for r in sent[0]['results']], ['Pilot B'])
         self.assertEqual(rally, original)
 
 

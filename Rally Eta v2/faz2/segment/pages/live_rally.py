@@ -59,7 +59,7 @@ def _refresh_race(force=False, source_url=None):
                 scraper.session.close()
             model = get_model_path()
             fingerprint = hashlib.sha256(json.dumps(
-                ['same-course-v5', snapshot, get_db_path(), model.stat().st_mtime_ns if model.exists() else 0],
+                ['baseline-v6', snapshot, get_db_path(), model.stat().st_mtime_ns if model.exists() else 0],
                 sort_keys=True, ensure_ascii=False,
             ).encode()).hexdigest()
             changed_race = st.session_state.get('race_watch_url') != target_url
@@ -193,7 +193,8 @@ def _render_live_content():
         'D (geniş aralık, elle değerlendirin) arasındadır. '
         'Aynı Parkur: pilotun aynı parkurun diğer geçişindeki derecesi × kendi sınıfında iki geçişi de '
         'normal bitirenlerin hedef/diğer geçiş oranlarının ortancası. Notional işaretli dereceler hiçbir hesapta kullanılmaz. '
-        'SS1 için isteğe bağlı geriye dönük hesap sonraki geçerli etapları kullanır. Baz Tahmin ML sonucu değildir. '
+        'SS1 için isteğe bağlı geriye dönük hesap sonraki geçerli etapları kullanır. Baz Tahmin: etabı bitiren en hızlı sınıf rakibinin süresi × '
+        'pilotun geçmiş ve bu yarıştaki oranı; ML sonucu değildir, ilk etapta da hesaplanır. '
         'Atanmış süper ralli süreleri hesaplara katılmaz. R işaretli pilotun gerçekten tamamladığı etaplar kullanılır. '
         'Bu tablo güncel veriye göre yeniden hesaplanır; etap öncesinde sabitlenmiş tahmin veya resmi karar değildir.'
     )

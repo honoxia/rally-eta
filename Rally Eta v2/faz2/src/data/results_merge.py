@@ -48,6 +48,9 @@ RESULT_INSERT_FIELDS = [
     "status",
 ]
 
+# Super-rally and retirement rows keep their time but have no meaningful ratio.
+FINISHED_SQL = "UPPER(COALESCE(status, 'FINISHED')) IN ('FINISHED', 'OK')"
+
 COMPARE_FIELDS = [
     "rally_id",
     "rally_name",
@@ -479,10 +482,10 @@ def recompute_stage_results_derived(conn: sqlite3.Connection) -> None:
     conn.execute("UPDATE stage_results SET ratio_to_class_best = NULL, class_position = NULL")
 
     groups = conn.execute(
-        """
+        f"""
         SELECT stage_id, COALESCE(normalized_class, car_class) AS nclass
         FROM stage_results
-        WHERE time_seconds > 0
+        WHERE time_seconds > 0 AND {FINISHED_SQL}
           AND stage_id IS NOT NULL
           AND COALESCE(normalized_class, car_class) IS NOT NULL
         GROUP BY stage_id, COALESCE(normalized_class, car_class)
@@ -491,12 +494,12 @@ def recompute_stage_results_derived(conn: sqlite3.Connection) -> None:
 
     for stage_id, normalized_class in groups:
         class_best_row = conn.execute(
-            """
+            f"""
             SELECT MIN(time_seconds)
             FROM stage_results
             WHERE stage_id = ?
               AND COALESCE(normalized_class, car_class) = ?
-              AND time_seconds > 0
+              AND time_seconds > 0 AND {FINISHED_SQL}
             """,
             [stage_id, normalized_class],
         ).fetchone()
@@ -505,23 +508,23 @@ def recompute_stage_results_derived(conn: sqlite3.Connection) -> None:
             continue
 
         conn.execute(
-            """
+            f"""
             UPDATE stage_results
             SET ratio_to_class_best = time_seconds / ?
             WHERE stage_id = ?
               AND COALESCE(normalized_class, car_class) = ?
-              AND time_seconds > 0
+              AND time_seconds > 0 AND {FINISHED_SQL}
             """,
             [class_best, stage_id, normalized_class],
         )
 
         ranked_rows = conn.execute(
-            """
+            f"""
             SELECT result_id
             FROM stage_results
             WHERE stage_id = ?
               AND COALESCE(normalized_class, car_class) = ?
-              AND time_seconds > 0
+              AND time_seconds > 0 AND {FINISHED_SQL}
             ORDER BY time_seconds ASC, result_id ASC
             """,
             [stage_id, normalized_class],

@@ -3,6 +3,7 @@
 from copy import deepcopy
 import re
 from statistics import mean, median
+from src.baseline.live_baseline import BaselineUnavailable
 from src.prediction.result_eligibility import is_reference_result, is_super_rally
 
 from src.prediction.field_estimate import estimate_field_time
@@ -119,6 +120,32 @@ def _canonicalize_driver_names(rally_data):
     return rally
 
 
+def estimate_field_for_driver(rally_data, driver_name, target_stage_number):
+    """Whole-field estimate from the stages before the target, or None."""
+    car = next((_car_number_key(r.get('car_number')) for s in rally_data.get('stages', [])
+                for r in s.get('results', [])
+                if r.get('driver_name') == driver_name and _car_number_key(r.get('car_number'))[0] == 0), None)
+    stages = _canonicalize_driver_names(rally_data).get('stages', [])
+    times, classes, courses, name = {}, {}, {}, driver_name
+    for stage in sorted(stages, key=lambda item: int(item['stage_number'])):
+        number = int(stage['stage_number'])
+        courses[number] = _course_key(stage)
+        times[number] = {}
+        for result in stage.get('results', []):
+            driver = result.get('driver_name')
+            if not driver:
+                continue
+            if car and _car_number_key(result.get('car_number')) == car:
+                name = driver
+            if result.get('car_class'):
+                classes[driver] = result['car_class']
+            seconds = finished_seconds(result)
+            if seconds is not None:
+                times[number][driver] = seconds
+    target = int(target_stage_number)
+    return estimate_field_time(times, classes, name, target, [n for n in times if n < target], courses)
+
+
 def calculate_rally_tables(rally_data, prediction_service=None, *, retrospective_stage1=False,
                            all_completed_stages=False, notional_cars=None):
     """Return stage -> rows without writing predictions or official decisions.
@@ -232,15 +259,9 @@ def calculate_rally_tables(rally_data, prediction_service=None, *, retrospective
             except ValueError as exc:
                 row['Açıklama'] += str(exc)
 
-            # A baseline requires at least one real previous result and a known
-            # distance. Do not display default-history guesses before SS1.
-            previous = any(
-                int(s['stage_number']) < number and any(
-                    r.get('driver_name') == name and finished_seconds(r) is not None
-                    for r in s.get('results', [])
-                ) for s in stages
-            )
-            if prediction_service and previous and float(stage.get('stage_length_km') or 0) > 0:
+            # Needs a finished same-class rival here and something known of the
+            # driver; otherwise the cell stays empty instead of showing a guess.
+            if prediction_service:
                 try:
                     prediction = prediction_service.predict_live_stage(
                         rally_data=rally, driver_name=name, driver_class=row['Sınıf'],
@@ -248,8 +269,10 @@ def calculate_rally_tables(rally_data, prediction_service=None, *, retrospective
                         geo_features=None, log_prediction=False, lookup_cache=lookup_cache,
                     )
                     row['Baz Tahmin'] = format_manual_time(prediction['predicted_time_seconds'])
-                    if row['Durum'] != 'Hesaplandı':
+                    if row['Durum'] == 'Veri bekleniyor':
                         row['Durum'] = 'Yalnız baz tahmin'
+                except BaselineUnavailable:
+                    pass
                 except Exception as exc:
                     row['Açıklama'] += f' Baz tahmin kullanılamadı: {exc}'
             if field and row['Durum'] == 'Veri bekleniyor':

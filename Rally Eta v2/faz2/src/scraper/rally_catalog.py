@@ -11,7 +11,8 @@ BASE = 'https://www.tosfedsonuc.org.tr'
 def parse_rallies(html):
     soup = BeautifulSoup(html, 'html.parser')
     rallies = {}
-    for heading in soup.select('h5.card-title'):
+    # 2026 redesign: h3.branch-race-name + <time>; before: h5.card-title + p.card-text.
+    for heading in soup.select('h3.branch-race-name, h5.card-title'):
         link = heading.find('a', href=True)
         if not link:
             continue
@@ -22,7 +23,7 @@ def parse_rallies(html):
         name = link.get_text(' ', strip=True)
         if not name:
             continue
-        date = heading.parent.select_one('p.card-text')
+        date = heading.parent.select_one('time, p.card-text')
         number = int(match[1])
         rallies[number] = dict(id=number, name=name,
             date=date.get_text(' ', strip=True) if date else '',
