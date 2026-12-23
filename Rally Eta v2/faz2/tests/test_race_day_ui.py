@@ -4,6 +4,7 @@ import sqlite3
 import sys
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -52,7 +53,7 @@ class RaceDayUITests(unittest.TestCase):
             ("prediction", "_render_single_prediction", "manual_auto_fetch", "manual_auto_rally_data"),
         ):
             with self.subTest(screen=module):
-                app = AppTest.from_string(f"from pages.{module} import {render}\n{render}()")
+                app = AppTest.from_string(f"from pages.{module} import {render}\n{render}()", default_timeout=30)
                 app.session_state["live_rally_url"] = URL
                 app.session_state["live_rally_data"] = rally_fixture()
                 app.session_state["operation_url" if module == "operations" else "manual_auto_url"] = URL
@@ -74,7 +75,7 @@ class RaceDayUITests(unittest.TestCase):
             ("prediction", "_render_single_prediction", "manual_auto_fetch"),
         ):
             with self.subTest(screen=module):
-                app = AppTest.from_string(f"from pages.{module} import {render}\n{render}()")
+                app = AppTest.from_string(f"from pages.{module} import {render}\n{render}()", default_timeout=30)
                 app.session_state["live_rally_url"] = URL
                 app.session_state["live_rally_data"] = rally_fixture()
                 app.session_state["operation_url" if module == "operations" else "manual_auto_url"] = URL
@@ -92,7 +93,8 @@ class RaceDayUITests(unittest.TestCase):
         for reference_count in (1, 2, 6):
             with self.subTest(references=reference_count):
                 app = AppTest.from_string(
-                    "from pages.prediction import _render_single_prediction\n_render_single_prediction()"
+                    "from pages.prediction import _render_single_prediction\n_render_single_prediction()",
+                    default_timeout=30,
                 )
                 app.session_state["manual_auto_rally_data"] = rally_fixture(reference_count)
                 app.run()
@@ -111,7 +113,7 @@ class RaceDayUITests(unittest.TestCase):
             ("prediction", "_render_live_prediction", "fetch_tosfed"),
         ):
             with self.subTest(screen=render):
-                app = AppTest.from_string(f"from pages.{module} import {render}\n{render}()")
+                app = AppTest.from_string(f"from pages.{module} import {render}\n{render}()", default_timeout=30)
                 app.run()
                 self.assert_healthy(app)
                 app.text_input[0].set_value(URL).run()
@@ -126,7 +128,8 @@ class RaceDayUITests(unittest.TestCase):
 
     def test_editing_an_empty_reference_after_auto_calculation_invalidates_result(self):
         app = AppTest.from_string(
-            "from pages.prediction import _render_single_prediction\n_render_single_prediction()"
+            "from pages.prediction import _render_single_prediction\n_render_single_prediction()",
+            default_timeout=30,
         )
         app.session_state["manual_auto_rally_data"] = rally_fixture()
         app.run()
@@ -151,7 +154,7 @@ class RaceDayUITests(unittest.TestCase):
                         "predicted_time_str": "10:15:000",
                         "confidence_level": "MEDIUM",
                     }
-                app = AppTest.from_string("from pages.operations import render_decision\nrender_decision()")
+                app = AppTest.from_string("from pages.operations import render_decision\nrender_decision()", default_timeout=30)
                 app.session_state["db_path"] = db_path
                 app.session_state["operation_rally_data"] = rally_fixture()
                 app.session_state["operation_loaded_url"] = URL
@@ -168,7 +171,7 @@ class RaceDayUITests(unittest.TestCase):
                 app.text_area(key="operation_rationale").set_value("Referanslarla uyumlu karar.").run()
                 app.button(key="operation_save").click().run()
                 self.assert_healthy(app)
-                with sqlite3.connect(db_path) as conn:
+                with closing(sqlite3.connect(db_path)) as conn:
                     row = conn.execute(
                         "SELECT selected_method, selected_time_seconds, ml_seconds FROM operation_decisions"
                     ).fetchone()

@@ -1,0 +1,18 @@
+{
+    "surface_mappings": {
+        "sarıkamış": "snow",
+        "bodrum": "asphalt",
+        "marmaris": "asphalt",
+        "kocaeli": "gravel",
+        "istanbul": "gravel",
+        "bursa": "asphalt",
+        "eskişehir": "gravel",
+        "hitit": "gravel",
+        "yeşil bursa": "asphalt",
+        "ege": "asphalt",
+        "troia": "gravel",
+        "çanakkale": "gravel",
+        "esok": "gravel"
+    },
+    "default_surface": "gravel"
+}

@@ -310,6 +310,13 @@ def ensure_stage_results_columns(conn: sqlite3.Connection) -> None:
             """CREATE INDEX IF NOT EXISTS idx_stage_results_driver_rally_stage
             ON stage_results(driver_id, rally_id, stage_number)"""
         )
+    if {"driver_id", "driver_name"}.issubset(columns):
+        # Driver lookups filter on this expression; a plain driver_id index is
+        # never used for them.
+        conn.execute(
+            """CREATE INDEX IF NOT EXISTS idx_stage_results_driver_key
+            ON stage_results(COALESCE(driver_id, driver_name))"""
+        )
     if {"driver_id", "surface"}.issubset(columns):
         conn.execute(
             """CREATE INDEX IF NOT EXISTS idx_stage_results_driver_surface

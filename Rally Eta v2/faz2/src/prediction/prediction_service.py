@@ -17,6 +17,15 @@ logger = logging.getLogger(__name__)
 ACCEPTED_ERROR_PCT = 15.0
 
 
+def _lookup(cache: Optional[Dict[Any, Any]], key: Any, compute):
+    """Return compute(), reusing an earlier value when the caller supplies a cache."""
+    if cache is None:
+        return compute()
+    if key not in cache:
+        cache[key] = compute()
+    return cache[key]
+
+
 def _clip(value: float, minimum: float, maximum: float) -> float:
     return max(minimum, min(value, maximum))
 
@@ -163,8 +172,13 @@ class PredictionService:
         if driver_id or driver_name:
             target_driver_id = self.resolve_driver(driver_id=driver_id, driver_name=driver_name)["driver_id"]
 
+        from src.prediction.result_eligibility import is_reference_result
+
         actual_times: Dict[str, float] = {}
         for result in stage_results:
+            # An assigned super-rally time is not what the driver really drove.
+            if not is_reference_result(result):
+                continue
             raw_name = (result.get("driver_name") or "").strip()
             actual_time = float(result.get("time_seconds") or 0) or self._parse_time_str(result.get("time_str", ""))
             if not raw_name or actual_time <= 0:
@@ -177,7 +191,8 @@ class PredictionService:
             query = """
                 SELECT prediction_id, driver_id, predicted_time
                 FROM prediction_log
-                WHERE rally_id = ? AND stage_id = ? AND comparison_status = 'pending'
+                WHERE rally_id = ? AND stage_id = ?
+                  AND comparison_status IN ('pending', 'actual_missing')
             """
             params: List[Any] = [str(rally_id), stage_id]
             if target_driver_id:
@@ -544,26 +559,45 @@ class PredictionService:
         geo_features: Optional[Dict[str, Any]] = None,
         run_id: Optional[str] = None,
         log_prediction: bool = True,
+        lookup_cache: Optional[Dict[Any, Any]] = None,
     ) -> Dict[str, Any]:
+        """Predict one driver's stage time from a live rally snapshot.
+
+        ``lookup_cache`` lets a caller that predicts many cells of the same,
+        unchanged ``rally_data`` share database lookups. Use a new dict per
+        snapshot; never keep one across refreshes.
+        """
         rally_id = str(rally_data["rally_id"])
         stage_id = build_stage_id(rally_id, predict_stage_num) or f"{rally_id}_ss{predict_stage_num}"
         normalized_class = self._normalize_class(driver_class)
-        driver = self.resolve_driver(driver_name=driver_name, normalized_class=normalized_class, car_class=driver_class)
+        driver = _lookup(
+            lookup_cache, ("driver", driver_name, normalized_class, driver_class),
+            lambda: self.resolve_driver(
+                driver_name=driver_name, normalized_class=normalized_class, car_class=driver_class),
+        )
         resolved_surface = surface or rally_data.get("surface") or "gravel"
 
-        baseline_result = self._calculate_baseline(driver["driver_id"])
+        baseline_result = _lookup(
+            lookup_cache, ("baseline", driver["driver_id"]),
+            lambda: self._calculate_baseline(driver["driver_id"]),
+        )
         baseline_ratio = baseline_result["baseline_ratio"]
 
         from src.prediction.result_eligibility import is_reference_result
-        previous_stages = [
-            {**s, 'results': [dict(r) for r in s.get('results', []) if is_reference_result(r)]}
-            for s in rally_data.get("stages", [])
-            if int(s.get("stage_number", 0) or 0) < int(predict_stage_num)
-        ]
-        for stage in previous_stages:
-            for result in stage.get("results", []):
-                if not result.get("time_seconds"):
-                    result["time_seconds"] = self._parse_time_str(result.get("time_str", ""))
+
+        def build_previous_stages():
+            stages = [
+                {**s, 'results': [dict(r) for r in s.get('results', []) if is_reference_result(r)]}
+                for s in rally_data.get("stages", [])
+                if int(s.get("stage_number", 0) or 0) < int(predict_stage_num)
+            ]
+            for stage in stages:
+                for result in stage.get("results", []):
+                    if not result.get("time_seconds"):
+                        result["time_seconds"] = self._parse_time_str(result.get("time_str", ""))
+            return stages
+
+        previous_stages = _lookup(lookup_cache, ("previous", int(predict_stage_num)), build_previous_stages)
 
         try:
             momentum_result = RallyMomentumAnalyzer(self.db_path).calculate_momentum_from_live_data(
@@ -577,7 +611,10 @@ class PredictionService:
             momentum_result = {"status": f"Hesaplanamadi ({exc})", "momentum": 0.0, "stages_analyzed": 0}
             momentum_factor = 1.0
 
-        surface_adj = self._calculate_surface_adjustment(driver["driver_id"], normalized_class, resolved_surface)
+        surface_adj = _lookup(
+            lookup_cache, ("surface", driver["driver_id"], normalized_class, resolved_surface),
+            lambda: self._calculate_surface_adjustment(driver["driver_id"], normalized_class, resolved_surface),
+        )
 
         stage_data = next(
             (stage for stage in rally_data.get("stages", []) if int(stage.get("stage_number", 0) or 0) == int(predict_stage_num)),
@@ -590,15 +627,20 @@ class PredictionService:
         elif stage_data and float(stage_data.get("stage_length_km") or 0) > 0.5:
             stage_length = float(stage_data["stage_length_km"])
 
-        stage_context = self.resolve_stage_context(
-            rally_id=rally_id,
-            stage_number=predict_stage_num,
-            stage_id=stage_id,
-            stage_name=stage_name,
-            surface=resolved_surface,
-            stage_length_km=stage_length,
-            geo_features=geo_features,
-        )
+        def build_stage_context():
+            return self.resolve_stage_context(
+                rally_id=rally_id,
+                stage_number=predict_stage_num,
+                stage_id=stage_id,
+                stage_name=stage_name,
+                surface=resolved_surface,
+                stage_length_km=stage_length,
+                geo_features=geo_features,
+            )
+
+        # Geometry overrides the stage length, so only plain contexts are shared.
+        stage_context = build_stage_context() if geo_features else _lookup(
+            lookup_cache, ("stage", stage_id, resolved_surface, stage_length, stage_name), build_stage_context)
         geo_assessment = self._assess_stage_geometry(stage_context, geo_features)
 
         geometric_correction = 1.0

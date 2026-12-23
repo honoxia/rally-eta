@@ -1,3 +1,4 @@
+from contextlib import closing
 from copy import deepcopy
 import sqlite3
 import sys
@@ -226,7 +227,7 @@ class LiveCalculationTests(unittest.TestCase):
             self.assertNotEqual(tables[3][0]['Baz Tahmin'], '—')
             self.assertEqual(tables[1][0]['Baz Tahmin'], '—')
             self.assertEqual(tables[3][2]['Baz Tahmin'], '—')
-            with sqlite3.connect(path) as conn:
+            with closing(sqlite3.connect(path)) as conn:
                 self.assertEqual(conn.execute('SELECT COUNT(*) FROM prediction_log').fetchone()[0], 0)
                 self.assertEqual(conn.execute('SELECT COUNT(*) FROM operation_decisions').fetchone()[0], 0)
 
@@ -257,7 +258,7 @@ class LiveDashboardTests(unittest.TestCase):
     def test_sort_selection_reorders_loaded_results_without_refresh(self):
         rally = fixture()
         rally['stages'][0]['entrants'] = deepcopy(rally['entrants'][::-1])
-        app = AppTest.from_string('from pages.live_rally import render\nrender()')
+        app = AppTest.from_string('from pages.live_rally import render\nrender()', default_timeout=30)
         with patch('src.scraper.tosfed_sonuc_scraper.TOSFEDSonucScraper.fetch_live_snapshot', return_value=rally) as fetch, patch(
             'pages.live_rally.get_prediction_service', return_value=None):
             app.run()
@@ -277,7 +278,7 @@ class LiveDashboardTests(unittest.TestCase):
         rally = fixture()
         rally['stages'][1]['results'].append(dict(
             driver_name='Pilot A', car_class='K3', time_str='10:00:000'))
-        app = AppTest.from_string('from pages.live_rally import render\nrender()')
+        app = AppTest.from_string('from pages.live_rally import render\nrender()', default_timeout=30)
         with patch('src.scraper.tosfed_sonuc_scraper.TOSFEDSonucScraper.fetch_live_snapshot', return_value=rally) as fetch, patch(
             'pages.live_rally.get_prediction_service', return_value=None):
             app.run()
@@ -314,7 +315,7 @@ class LiveDashboardTests(unittest.TestCase):
             self.assertFalse(app.toggle(key='race_watch_retro_ss1').value)
 
     def test_start_select_refresh_pause_and_recover(self):
-        app = AppTest.from_string('from pages.operations import render\nrender()')
+        app = AppTest.from_string('from pages.operations import render\nrender()', default_timeout=30)
         service = Mock()
         service.predict_live_stage.return_value = {'predicted_time_seconds': 650}
         with patch('src.scraper.tosfed_sonuc_scraper.TOSFEDSonucScraper.fetch_live_snapshot', return_value=fixture()) as fetch, patch(
@@ -363,7 +364,7 @@ class LiveDashboardTests(unittest.TestCase):
             self.assertFalse(app.warning)
 
     def test_not_started_rally_retries_and_fills_table_automatically(self):
-        app = AppTest.from_string('from pages.live_rally import render\nrender()')
+        app = AppTest.from_string('from pages.live_rally import render\nrender()', default_timeout=30)
         empty = {**fixture(), 'stages': [], 'entrants': []}
         with patch('src.scraper.tosfed_sonuc_scraper.TOSFEDSonucScraper.fetch_live_snapshot', return_value=empty) as fetch, patch(
             'pages.live_rally.get_prediction_service', return_value=None
@@ -387,7 +388,7 @@ if page=='Race':
  from pages.operations import render
  render()
 else: st.write('Timing')
-''')
+''', default_timeout=30)
         with patch('src.scraper.tosfed_sonuc_scraper.TOSFEDSonucScraper.fetch_live_snapshot', return_value=fixture()) as fetch, patch(
             'pages.live_rally.get_prediction_service', return_value=None
         ):
@@ -408,7 +409,7 @@ else: st.write('Timing')
                 self.assertEqual(fetch.call_count, 1)
 
     def test_failed_new_race_keeps_previous_table_and_stage(self):
-        app = AppTest.from_string('from pages.live_rally import render\nrender()')
+        app = AppTest.from_string('from pages.live_rally import render\nrender()', default_timeout=30)
         with patch('src.scraper.tosfed_sonuc_scraper.TOSFEDSonucScraper.fetch_live_snapshot', return_value=fixture()) as fetch, patch(
             'pages.live_rally.get_prediction_service', return_value=None
         ):

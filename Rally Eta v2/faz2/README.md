@@ -93,7 +93,7 @@ faz2/
 cd "Rally Eta v2/faz2"
 python -m venv .venv
 .venv\Scripts\activate
-pip install -r ..\requirements.txt
+pip install -r ..\..\requirements.txt
 streamlit run streamlit_app.py
 ```
 

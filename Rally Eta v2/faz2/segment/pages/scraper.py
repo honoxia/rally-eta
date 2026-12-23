@@ -17,7 +17,7 @@ import re
 # Shared modülleri import et
 sys.path.insert(0, str(Path(__file__).parent.parent))
 from shared.config import get_db_path, PROJECT_ROOT, FINISHED_STATUSES
-from shared.db_helpers import get_database_info, ensure_stage_results_table, migrate_add_normalized_columns
+from shared.db_helpers import get_database_info
 from shared.ui_components import render_page_header, show_html_table
 
 _src_path = str(PROJECT_ROOT)
@@ -25,7 +25,7 @@ if _src_path not in sys.path:
     sys.path.insert(0, _src_path)
 
 from src.data.geometry_merge import export_master_geometry_db, merge_geometry_database
-from src.data.results_merge import merge_results_database
+from src.data.results_merge import merge_results_database, save_scraped_results
 
 
 def render():
@@ -270,6 +270,7 @@ def _scan_rallies(start_id: int, end_id: int):
         status_text = st.empty()
 
         found_rallies = []
+        failed_ids = []
 
         for i, rally_id in enumerate(rally_ids):
             status_text.text(f"Rally {rally_id} kontrol ediliyor... ({i+1}/{len(rally_ids)})")
@@ -283,8 +284,8 @@ def _scan_rallies(start_id: int, end_id: int):
                         'rally_name': rally_data.get('rally_name', f'Rally {rally_id}'),
                         'stage_count': len(rally_data.get('stages', []))
                     })
-            except:
-                pass
+            except Exception:
+                failed_ids.append(rally_id)
 
         progress.empty()
         status_text.empty()
@@ -292,6 +293,8 @@ def _scan_rallies(start_id: int, end_id: int):
         st.session_state.found_rallies = found_rallies
         st.session_state.rally_surfaces = {r['rally_id']: 'gravel' for r in found_rallies}
 
+        if failed_ids:
+            st.warning(f"Kontrol edilemeyen ID'ler: {', '.join(map(str, failed_ids))}. Yeniden tarayin.")
         if found_rallies:
             st.success(f"{len(found_rallies)} ralli bulundu!")
         else:
@@ -351,7 +354,7 @@ def _run_scraper_with_surfaces(rallies: list, surfaces: dict):
                                 time_str = result.get('time_str', '')
                                 time_seconds = _parse_time(time_str)
                                 driver_name = result.get('driver_name', '')
-                                car_number = result.get('car_number', '')
+                                car_number = str(result.get('car_number', '')).lstrip('#')
                                 diff_str = result.get('time_diff', '')
 
                                 result_id = f"{rally_id}_ss{stage_number}_{car_number}"
@@ -372,122 +375,8 @@ def _run_scraper_with_surfaces(rallies: list, surfaces: dict):
                                     'time_seconds': time_seconds,
                                     'diff_str': diff_str,
                                     'diff_seconds': _parse_time(diff_str) if diff_str else 0,
-                                    'surface': surface
-                                }
-                                all_results.append(row)
-
-                            except Exception as e:
-                                errors.append({
-                                    'rally_id': rally_id,
-                                    'stage': stage_name,
-                                    'driver': result.get('driver_name', 'Bilinmeyen'),
-                                    'error': str(e)
-                                })
-
-            except Exception as e:
-                logs.append(f"[ERROR] Rally {rally_id}: {str(e)}")
-                errors.append({
-                    'rally_id': rally_id,
-                    'stage': '-',
-                    'driver': '-',
-                    'error': str(e)
-                })
-
-        progress.empty()
-        status_text.empty()
-
-        st.session_state.scrape_results = all_results
-        st.session_state.scrape_errors = errors
-        st.session_state.scrape_log = logs
-
-        if all_results:
-            st.success(f"Tamamlandi! {len(all_results)} sonuc bulundu.")
-        else:
-            st.warning("Hic sonuc bulunamadi.")
-
-    except Exception as e:
-        st.error(f"Scraper hatasi: {e}")
-
-
-def _run_scraper(start_id: int, end_id: int, surface: str = "gravel"):
-    """Scraper'ı çalıştır ve sonuçları session state'e kaydet (eski fonksiyon - geriye uyumluluk).
-
-    Args:
-        start_id: Başlangıç rally ID
-        end_id: Bitiş rally ID
-        surface: Zemin tipi (gravel/asphalt) - kullanıcı tarafından seçilir
-    """
-    try:
-        # src klasörünü path'e ekle
-        src_path = str(PROJECT_ROOT)
-        if src_path not in sys.path:
-            sys.path.insert(0, src_path)
-
-        from src.scraper.tosfed_sonuc_scraper import TOSFEDSonucScraper
-
-        scraper = TOSFEDSonucScraper()
-        rally_ids = list(range(int(start_id), int(end_id) + 1))
-
-        progress = st.progress(0)
-        status_text = st.empty()
-        log_container = st.container()
-
-        all_results = []
-        errors = []
-        logs = []
-
-        logs.append(f"[INFO] Secilen zemin: {surface}")
-
-        for i, rally_id in enumerate(rally_ids):
-            status_text.text(f"Rally {rally_id} kontrol ediliyor... ({i+1}/{len(rally_ids)})")
-            progress.progress((i + 1) / len(rally_ids))
-
-            try:
-                rally_data = scraper.fetch_rally_stages(rally_id)
-
-                if rally_data:
-                    rally_name = rally_data.get('rally_name', 'Bilinmeyen')
-                    stages = rally_data.get('stages', [])
-
-                    logs.append(f"[OK] Rally {rally_id}: {rally_name} - {len(stages)} etap bulundu (zemin: {surface})")
-
-                    for stage in stages:
-                        stage_name = stage.get('stage_name', 'Bilinmeyen')
-                        stage_number = stage.get('stage_number', 0)
-                        stage_length_km = stage.get('stage_length_km', 0)
-                        results = stage.get('results', [])
-
-                        logs.append(f"    SS{stage_number}: {stage_name} ({stage_length_km}km) - {len(results)} sonuc")
-
-                        for result in results:
-                            try:
-                                time_str = result.get('time_str', '')
-                                time_seconds = _parse_time(time_str)
-                                driver_name = result.get('driver_name', '')
-                                car_number = result.get('car_number', '')
-                                diff_str = result.get('time_diff', '')
-
-                                # result_id: eski format - rally_id_ss{stage}_{car_number}
-                                result_id = f"{rally_id}_ss{stage_number}_{car_number}"
-
-                                # Tablo yapısına uygun row
-                                row = {
-                                    'result_id': result_id,
-                                    'rally_id': str(rally_id),
-                                    'rally_name': rally_name,
-                                    'stage_number': stage_number,
-                                    'stage_name': stage_name,
-                                    'stage_length_km': stage_length_km,
-                                    'car_number': car_number,
-                                    'driver_name': driver_name,
-                                    'co_driver_name': result.get('co_driver_name', ''),
-                                    'car_class': result.get('car_class', ''),
-                                    'vehicle': result.get('car_model', ''),
-                                    'time_str': time_str,
-                                    'time_seconds': time_seconds,
-                                    'diff_str': diff_str,
-                                    'diff_seconds': _parse_time(diff_str) if diff_str else 0,
-                                    'surface': surface  # Kullanıcının seçtiği zemin
+                                    'surface': surface,
+                                    'status': result.get('status', ''),
                                 }
                                 all_results.append(row)
 
@@ -499,7 +388,7 @@ def _run_scraper(start_id: int, end_id: int, surface: str = "gravel"):
                                     'error': str(e)
                                 })
                 else:
-                    logs.append(f"[SKIP] Rally {rally_id}: Veri bulunamadi veya ralli degil")
+                    raise RuntimeError(scraper.results_unavailable_message or 'Ralli sonuclari alinamadi')
 
             except Exception as e:
                 logs.append(f"[ERROR] Rally {rally_id}: {str(e)}")
@@ -510,24 +399,26 @@ def _run_scraper(start_id: int, end_id: int, surface: str = "gravel"):
                     'error': str(e)
                 })
 
-        # Session state'e kaydet
+        progress.empty()
+        status_text.empty()
+
         st.session_state.scrape_results = all_results
         st.session_state.scrape_errors = errors
         st.session_state.scrape_log = logs
 
-        # Özet
-        status_text.empty()
-        progress.empty()
-
+        failed = sorted({e['rally_id'] for e in errors if e['stage'] == '-'})
+        if failed:
+            st.warning(
+                f"{len(failed)} ralli eksik kalmasin diye hic alinmadi (ID: {', '.join(map(str, failed))}). "
+                "Ayrinti Hatalar sekmesinde; yeniden deneyin."
+            )
         if all_results:
-            st.success(f"Scrape tamamlandi! {len(all_results)} sonuc bulundu.")
+            st.success(f"Tamamlandi! {len(all_results)} sonuc bulundu.")
         else:
-            st.warning("Hic sonuc bulunamadi. Log'lari kontrol edin.")
+            st.warning("Hic sonuc bulunamadi.")
 
     except Exception as e:
         st.error(f"Scraper hatasi: {e}")
-        import traceback
-        st.code(traceback.format_exc())
 
 
 def _display_scrape_results():
@@ -627,102 +518,26 @@ def _export_to_excel(df: pd.DataFrame):
 
 
 def _save_to_database(df: pd.DataFrame):
-    """DataFrame'i database'e kaydet.
-
-    NOT: Eski çalışan yapı kullanılıyor:
-    - result_id TEXT PRIMARY KEY
-    - INSERT OR IGNORE (duplicate'leri atla)
-    """
+    """Taranan sonuclari kaydet; TOSFED'in duzelttigi dereceleri de guncelle."""
     try:
-        db_path = get_db_path()
-        ensure_stage_results_table(db_path)
-
-        # Normalizer yukle
-        try:
-            src_path = str(PROJECT_ROOT)
-            if src_path not in sys.path:
-                sys.path.insert(0, src_path)
-            from src.data.car_class_normalizer import CarClassNormalizer
-            normalizer = CarClassNormalizer()
-        except Exception:
-            normalizer = None
-
-        conn = sqlite3.connect(db_path)
-        cursor = conn.cursor()
-
-        saved = 0
-        skipped = 0
-        errors = 0
-        error_msgs = []
-
-        for _, row in df.iterrows():
-            try:
-                # normalized_class hesapla
-                raw_class = row.get('car_class', '')
-                normalized_class = normalizer.normalize(raw_class) if normalizer and raw_class else raw_class
-
-                # INSERT OR IGNORE - duplicate result_id varsa atla
-                cursor.execute("""
-                    INSERT OR IGNORE INTO stage_results
-                    (result_id, rally_id, rally_name, stage_number, stage_name, stage_length_km,
-                     car_number, driver_name, co_driver_name, car_class, normalized_class, vehicle,
-                     time_str, time_seconds, diff_str, diff_seconds, surface)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """, [
-                    row['result_id'],
-                    row['rally_id'],
-                    row['rally_name'],
-                    row['stage_number'],
-                    row['stage_name'],
-                    row.get('stage_length_km', 0),
-                    row['car_number'],
-                    row['driver_name'],
-                    row.get('co_driver_name', ''),
-                    raw_class,
-                    normalized_class,
-                    row.get('vehicle', ''),
-                    row['time_str'],
-                    row['time_seconds'],
-                    row.get('diff_str', ''),
-                    row.get('diff_seconds', 0),
-                    row['surface']
-                ])
-
-                if cursor.rowcount > 0:
-                    saved += 1
-                else:
-                    skipped += 1  # Zaten var, atlandı
-
-            except Exception as e:
-                errors += 1
-                if len(error_msgs) < 5:  # İlk 5 hatayı göster
-                    error_msgs.append(f"{row.get('result_id', '?')}: {str(e)}")
-
-        conn.commit()
-        conn.close()
-
-        # Yeni eklenen kayitlar icin ratio ve class_position hesapla
-        if saved > 0:
-            migrate_add_normalized_columns(db_path)
-
-        # Sonuç mesajı
-        msg = f"Veritabanina kaydedildi: {saved} yeni"
-        if skipped > 0:
-            msg += f", {skipped} zaten vardi (atlandi)"
-        if errors > 0:
-            msg += f", {errors} hata"
-
-        if errors > 0:
-            st.warning(msg)
-            if error_msgs:
-                st.code("\n".join(error_msgs))
-        else:
-            st.success(msg)
-
+        summary = save_scraped_results(get_db_path(), df.to_dict("records"))
     except Exception as e:
-        st.error(f"Veritabani kayit hatasi: {e}")
+        st.error(f"Veritabani kayit hatasi, hicbir sonuc kaydedilmedi: {e}")
         import traceback
         st.code(traceback.format_exc())
+        return
+
+    st.cache_data.clear()
+    msg = f"Veritabanina kaydedildi: {summary['inserted']} yeni"
+    if summary["updated"]:
+        msg += f", {summary['updated']} duzeltilmis sonuc guncellendi (eski hali saklandi)"
+    if summary["unchanged"]:
+        msg += f", {summary['unchanged']} zaten ayniydi"
+    st.success(msg)
+    if summary["conflicts"]:
+        st.warning(
+            f"{summary['conflicts']} sonuc kaydedilmedi: ayni kapi numarasinda farkli bir pilot kayitli."
+        )
 
 
 def _render_db_upload():

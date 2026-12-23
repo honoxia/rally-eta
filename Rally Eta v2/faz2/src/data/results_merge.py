@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import sqlite3
 from dataclasses import asdict, dataclass
@@ -13,7 +14,9 @@ from src.data.master_schema import (
     apply_master_schema,
     build_driver_id,
     build_stage_id,
+    normalize_name_key,
     ensure_results_master_tables,
+    ensure_stage_geometry_table,
     ensure_stage_results_columns,
     populate_master_dimensions,
     table_exists,
@@ -320,21 +323,126 @@ def _insert_conflict(
     master_row: Dict[str, Any],
     incoming_row: Dict[str, Any],
     diff: Dict[str, Dict[str, Any]],
+    conflict_type: str = "result_id_payload_mismatch",
+    status: str = "open",
 ) -> None:
     conn.execute(
         """
         INSERT INTO merge_conflicts (
-            entity_type, entity_key, conflict_type, master_payload, incoming_payload
-        ) VALUES (?, ?, ?, ?, ?)
+            entity_type, entity_key, conflict_type, master_payload, incoming_payload, status
+        ) VALUES (?, ?, ?, ?, ?, ?)
         """,
         [
             "stage_results",
             result_id,
-            "result_id_payload_mismatch",
+            conflict_type,
             json.dumps({"row": master_row, "diff": diff}, ensure_ascii=False),
             json.dumps({"row": incoming_row, "diff": diff}, ensure_ascii=False),
+            status,
         ],
     )
+
+
+def _car_key(value: Any) -> str:
+    """Door number without the "#" and restart marks used by different imports."""
+    text = str(value or "").strip()
+    match = re.fullmatch(r"#?0*(\d+)\s*(?:SR|R)?", text, re.IGNORECASE)
+    return match[1] if match else text.casefold()
+
+
+def _scraped_status(row: Dict[str, Any]) -> str:
+    status = str(row.get("status") or "").strip().upper()
+    return "FINISHED" if status in ("", "OK", "FINISHED") else status
+
+
+def save_scraped_results(db_path: str, rows: Iterable[Dict[str, Any]]) -> Dict[str, int]:
+    """Save freshly scraped TOSFED rows in one transaction.
+
+    New results are inserted. When TOSFED corrected a stored result, the time,
+    class or status is updated and the previous row is kept in merge_conflicts.
+    The surface chosen earlier is never changed, a valid time is never replaced
+    by an empty one, and a different driver under the same door number is only
+    reported. Driver links and class ratios are recalculated afterwards.
+    """
+    source_run_id = f"tosfed_scrape_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+    summary = {"inserted": 0, "updated": 0, "unchanged": 0, "conflicts": 0}
+    normalizer = CarClassNormalizer()
+    conn = sqlite3.connect(db_path)
+    conn.row_factory = sqlite3.Row
+    try:
+        ensure_results_master_tables(conn)
+        ensure_stage_results_columns(conn)
+        ensure_stage_geometry_table(conn)
+        conn.commit()
+
+        incoming_rows = []
+        for raw in rows:
+            row = dict(raw)
+            row["car_number"] = str(row.get("car_number") or "").strip().lstrip("#")
+            row["status"] = _scraped_status(row)
+            incoming_rows.append(_canonicalize_stage_result(row, normalizer, source_run_id))
+
+        existing: Dict[tuple, Dict[str, Any]] = {}
+        for rally_id in {row["rally_id"] for row in incoming_rows}:
+            for stored in conn.execute("SELECT * FROM stage_results WHERE rally_id = ?", [rally_id]):
+                key = (rally_id, stored["stage_number"], _car_key(stored["car_number"]))
+                existing.setdefault(key, dict(stored))
+
+        placeholders = ",".join(["?"] * len(RESULT_INSERT_FIELDS))
+        for row in incoming_rows:
+            key = (row["rally_id"], row["stage_number"], _car_key(row["car_number"]))
+            stored = existing.get(key)
+            if stored is None:
+                conn.execute(
+                    f"INSERT INTO stage_results ({','.join(RESULT_INSERT_FIELDS)}) VALUES ({placeholders})",
+                    [row.get(field) for field in RESULT_INSERT_FIELDS],
+                )
+                existing[key] = row
+                summary["inserted"] += 1
+                continue
+
+            old = {field: stored.get(field) for field in COMPARE_FIELDS}
+            stored_name = stored.get("raw_driver_name") or stored.get("driver_name")
+            if normalize_name_key(stored_name) != normalize_name_key(row["raw_driver_name"]):
+                diff = {"raw_driver_name": {"master": stored_name, "incoming": row["raw_driver_name"]}}
+                _insert_conflict(conn, stored["result_id"], old, row, diff, "scrape_driver_mismatch")
+                summary["conflicts"] += 1
+                continue
+
+            changes: Dict[str, Any] = {}
+            new_time = float(row.get("time_seconds") or 0)
+            if new_time > 0 and abs(new_time - float(stored.get("time_seconds") or 0)) > 0.001:
+                for field in ("time_str", "time_seconds", "diff_str", "diff_seconds"):
+                    changes[field] = row[field]
+            if row["car_class"] and row["car_class"] != (stored.get("car_class") or "").strip():
+                changes["car_class"] = row["car_class"]
+            if row["status"] != (stored.get("status") or "FINISHED"):
+                changes["status"] = row["status"]
+            if float(row.get("stage_length_km") or 0) > 0 and not float(stored.get("stage_length_km") or 0):
+                changes["stage_length_km"] = row["stage_length_km"]
+            if not changes:
+                summary["unchanged"] += 1
+                continue
+
+            diff = {field: {"master": stored.get(field), "incoming": value} for field, value in changes.items()}
+            _insert_conflict(conn, stored["result_id"], old, row, diff, "scrape_correction", "applied")
+            assignments = ", ".join(f"{field} = ?" for field in changes)
+            conn.execute(
+                f"UPDATE stage_results SET {assignments} WHERE result_id = ?",
+                [*changes.values(), stored["result_id"]],
+            )
+            stored.update(changes)
+            summary["updated"] += 1
+
+        if summary["inserted"] or summary["updated"]:
+            recompute_stage_results_derived(conn)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+    return summary
 
 
 def recompute_stage_results_derived(conn: sqlite3.Connection) -> None:

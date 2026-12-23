@@ -10,7 +10,7 @@ import streamlit as st
 
 from shared.config import get_db_path, get_model_path
 from shared.services import get_prediction_service
-from shared.ui_components import render_page_header
+from shared.ui_components import format_surface_label, render_page_header
 from shared.race_selection import race_picker, retain_widgets
 from src.prediction.live_rally import calculate_rally_tables, sort_stage_rows
 from src.scraper.tosfed_sonuc_scraper import TOSFEDSonucScraper
@@ -109,6 +109,8 @@ def _render_live_content():
     if not snapshot:
         return
     st.subheader(snapshot['rally_name'])
+    st.caption(f"Zemin: {format_surface_label(snapshot.get('surface') or 'gravel')} "
+               '(yarış adından belirlenir; yalnızca Baz Tahmin’i etkiler).')
     if snapshot.get('roster_warning'):
         st.info(snapshot['roster_warning'])
     stages = snapshot.get('stages', [])

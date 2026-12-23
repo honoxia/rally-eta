@@ -170,6 +170,7 @@ def calculate_rally_tables(rally_data, prediction_service=None, *, retrospective
     field_classes = {name: entrant.get('car_class', '') for name, entrant in roster.items()}
     course_keys = {int(s['stage_number']): _course_key(s) for s in stages}
 
+    lookup_cache = {}  # Shared by every cell of this snapshot only.
     tables = {}
     for original_stage, stage in zip(sorted(rally_data.get('stages', []), key=lambda s: int(s['stage_number'])), stages):
         number = int(stage['stage_number'])
@@ -244,7 +245,7 @@ def calculate_rally_tables(rally_data, prediction_service=None, *, retrospective
                     prediction = prediction_service.predict_live_stage(
                         rally_data=rally, driver_name=name, driver_class=row['Sınıf'],
                         predict_stage_num=number, surface=rally.get('surface') or 'gravel',
-                        geo_features=None, log_prediction=False,
+                        geo_features=None, log_prediction=False, lookup_cache=lookup_cache,
                     )
                     row['Baz Tahmin'] = format_manual_time(prediction['predicted_time_seconds'])
                     if row['Durum'] != 'Hesaplandı':

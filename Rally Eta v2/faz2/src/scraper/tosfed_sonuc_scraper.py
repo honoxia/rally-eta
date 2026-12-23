@@ -11,11 +11,17 @@ import pandas as pd
 from urllib.parse import urlparse, urljoin
 from concurrent.futures import ThreadPoolExecutor
 
+from src.data.master_schema import normalize_name_key
+
 logger = logging.getLogger(__name__)
 
 
 class ResultsNotPublishedError(ValueError):
     """The rally page is reachable, but no stage results are published yet."""
+
+
+class StageFetchError(RuntimeError):
+    """A stage page could not be downloaded, so the rally data would be incomplete."""
 
 
 class TOSFEDSonucScraper:
@@ -27,7 +33,9 @@ class TOSFEDSonucScraper:
         "https://sonuc.tosfed.org.tr",
         "https://tosfedsonuc.com",
     ]
-    METADATA_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "data", "rally_surface_metadata.json")
+    # Kept next to the code so source runs and the packaged EXE both find it.
+    METADATA_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "rally_surface_metadata.json")
+    MAX_PARALLEL_REQUESTS = 6
 
     def __init__(self, use_selenium=False):
         # Selenium is deprecated in this version in favor of direct URL iteration
@@ -54,17 +62,22 @@ class TOSFEDSonucScraper:
 
     def _determine_surface(self, rally_name: str) -> str:
         """Determine surface type based on rally name"""
-        rally_name_lower = rally_name.lower()
+        # Compare without Turkish diacritics: "İSTANBUL".lower() is not "istanbul".
+        rally_key = normalize_name_key(rally_name)
         mappings = self.surface_metadata.get("surface_mappings", {})
-        
+
         for key, surface in mappings.items():
-            if key in rally_name_lower:
+            if normalize_name_key(key) in rally_key:
                 return surface
                 
         return self.surface_metadata.get("default_surface", "gravel")
 
     def fetch_rally_stages(self, rally_id: int, preferred_host: Optional[str] = None) -> Optional[Dict]:
-        """Fetch all stage results for a rally using robust URL iteration"""
+        """Fetch all stage results for a rally using robust URL iteration.
+
+        Raises StageFetchError when a stage page cannot be downloaded. Returning
+        the remaining stages would silently change the reference stages.
+        """
         self.results_unavailable_message = None
         self._empty_stage_seen = False
         
@@ -121,8 +134,22 @@ class TOSFEDSonucScraper:
             
             # Try to find max stage from buttons if possible, otherwise just loop
             max_stage_est = self._count_stages(soup)
-            loop_limit = max(20, max_stage_est + 5) # Safety limit
-            
+            loop_limit = 20 # Safety limit
+
+            if max_stage_est > 0:
+                # The page lists its stages: read all of them, several at a time.
+                # Empty (cancelled) stages must not hide the ones after them.
+                loop_limit = 0
+                with ThreadPoolExecutor(max_workers=self.MAX_PARALLEL_REQUESTS) as pool:
+                    fetched = list(pool.map(
+                        lambda number: self._fetch_single_stage_content(f"{base_url}?etp={number}", number),
+                        range(1, max_stage_est + 1),
+                    ))
+                for stage_data in fetched:
+                    if stage_data:
+                        stage_data['surface'] = surface
+                        stages.append(stage_data)
+
             for stage_num in range(1, loop_limit + 1):
                 stage_url = f"{base_url}?etp={stage_num}"
                 logger.info(f"  Fetching Stage {stage_num}...")
@@ -138,10 +165,6 @@ class TOSFEDSonucScraper:
                     empty_streak += 1
                     logger.info(f"    -> No data for stage {stage_num}")
                     
-                    # If we estimated max stages and passed it, stop sooner
-                    if max_stage_est > 0 and stage_num > max_stage_est:
-                        break
-                        
                     if empty_streak >= max_empty_streak:
                         logger.info(f"  Stopping after {max_empty_streak} empty responses")
                         break
@@ -168,9 +191,27 @@ class TOSFEDSonucScraper:
             return None
 
     def _fetch_single_stage_content(self, url: str, stage_number: int) -> Optional[Dict]:
-        """Fetch and parse a single stage page"""
+        """Fetch and parse a single stage page.
+
+        A missing page means "no such stage"; a network or server failure is
+        retried once and then raised, never treated as an empty stage.
+        """
+        for attempt in range(2):
+            try:
+                response = self.session.get(url, timeout=20)
+                if response.status_code < 500:
+                    break
+                reason = f"HTTP {response.status_code}"
+            except requests.RequestException as e:
+                reason = type(e).__name__
+            logger.warning(f"Stage {stage_number} download failed ({reason}), attempt {attempt + 1}")
+        else:
+            raise StageFetchError(
+                f"SS{stage_number} sonuçları TOSFED'den indirilemedi ({reason}). "
+                "Eksik etapla hesap yapılmaması için veri alınmadı; lütfen yeniden deneyin."
+            )
+
         try:
-            response = self.session.get(url, timeout=20)
             if response.status_code != 200:
                 return None
                 
@@ -180,7 +221,7 @@ class TOSFEDSonucScraper:
                 return None
                 
             # Parse the table
-            stage_data = self._parse_stage_table(table)
+            stage_data = self._parse_stage_table(table, stage_number_hint=self._title_stage_number(soup))
             
             if stage_data and stage_data.get('results'):
                 if stage_data['stage_number'] not in (0, stage_number):
@@ -542,13 +583,23 @@ class TOSFEDSonucScraper:
         if not stage_numbers:
             raise ValueError('TOSFED sayfasındaki etap listesi okunamadı.')
 
+        # The print page has the same results and DNS/DNF lists at a fifth of the
+        # size, but no queue table. Without a start list the queue is needed.
+        stage_url = base_url
+        if leg_rosters and all(leg_rosters.values()):
+            stage_url = f'{host}/yaris/{rally_id}/ralli_etap_sonuclari_print/'
+
         def fetch_stage(number):
             if first_stage and first_stage['stage_number'] == number:
                 return first_stage, first_entrants
             # Separate connections keep concurrent requests independent.
             response = requests.get(
-                f'{base_url}?etp={number}', headers=dict(self.session.headers), timeout=15,
+                f'{stage_url}?etp={number}', headers=dict(self.session.headers), timeout=15,
             )
+            if response.status_code == 404 and stage_url != base_url:
+                response = requests.get(
+                    f'{base_url}?etp={number}', headers=dict(self.session.headers), timeout=15,
+                )
             response.raise_for_status()
             stage, entrants = self._parse_live_page(BeautifulSoup(response.content, 'html.parser'))
             if not stage or stage['stage_number'] != number:
@@ -558,7 +609,7 @@ class TOSFEDSonucScraper:
                          'stage_length_km': 0.0, 'results': []}
             return stage, entrants
 
-        with ThreadPoolExecutor(max_workers=3) as pool:
+        with ThreadPoolExecutor(max_workers=self.MAX_PARALLEL_REQUESTS) as pool:
             for stage, entrants in pool.map(fetch_stage, stage_numbers):
                 stage['surface'] = snapshot['surface']
                 leg_start = max((n for n in leg_rosters if n <= stage['stage_number']), default=None)
@@ -570,12 +621,16 @@ class TOSFEDSonucScraper:
         snapshot['entrants'] = list(entrants_by_name.values())
         return snapshot
 
+    @staticmethod
+    def _title_stage_number(soup) -> int:
+        """Some rallies name stages without an "ÖE n" prefix (Bursa 2026:
+        "PETROL OFİSİ MAXIMA - 1 - 15.2km"); the page title still carries it."""
+        title = re.match(r'\s*E(\d+)\s*-', soup.title.get_text() if soup.title else '')
+        return int(title.group(1)) if title else 0
+
     def _parse_live_page(self, soup):
         table = self._select_results_table(soup)
-        # Some rallies name stages without an "ÖE n" prefix (Bursa 2026:
-        # "PETROL OFİSİ MAXIMA - 1 - 15.2km"); the page title still carries it.
-        title = re.match(r'\s*E(\d+)\s*-', soup.title.get_text() if soup.title else '')
-        hint = int(title.group(1)) if title else 0
+        hint = self._title_stage_number(soup)
         stage = self._parse_stage_table(table, allow_empty=True, stage_number_hint=hint) if table else None
         if stage and not stage['stage_number']:
             stage = None

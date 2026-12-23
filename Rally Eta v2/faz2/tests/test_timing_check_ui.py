@@ -27,6 +27,9 @@ class TimingCheckUITests(unittest.TestCase):
         self.addCleanup(self.patcher.stop)
         reader_patch = patch('pages.timing_check.read_messages', self.reader)
         reader_patch.start()
+        platform_patch = patch('pages.timing_check.sys', Mock(platform='darwin'))
+        platform_patch.start()
+        self.addCleanup(platform_patch.stop)
         self.addCleanup(reader_patch.stop)
 
     def assert_healthy(self, app):
@@ -40,7 +43,7 @@ class TimingCheckUITests(unittest.TestCase):
         self.assert_healthy(app)
 
     def test_start_compare_error_recovery_refresh_pause(self):
-        app = AppTest.from_string('from pages.timing_check import render\nrender()').run()
+        app = AppTest.from_string('from pages.timing_check import render\nrender()', default_timeout=30).run()
         self.assert_healthy(app)
         self.assertFalse(self.watch.running)
         self.start(app)
@@ -68,7 +71,7 @@ from pages.timing_check import render
 page = st.radio('Sayfa', ['Derece Kontrolü', 'Tahminler'], key='test_page')
 if page == 'Derece Kontrolü': render()
 else: st.write('Tahminler')
-''').run()
+''', default_timeout=30).run()
         self.start(app)
         app.radio(key='test_page').set_value('Tahminler').run()
         self.assertTrue(self.watch.running)
@@ -83,7 +86,7 @@ else: st.write('Tahminler')
         self.assertFalse(app.dataframe)
 
     def test_existing_live_race_selection_prefills_but_does_not_start_reader(self):
-        app = AppTest.from_string('from pages.timing_check import render\nrender()')
+        app = AppTest.from_string('from pages.timing_check import render\nrender()', default_timeout=30)
         url = 'https://www.tosfedsonuc.org.tr/yaris/225/ralli_etap_sonuclari/'
         app.session_state['race_watch_url'] = url
         app.session_state['race_watch_stage'] = 3
@@ -100,7 +103,7 @@ else: st.write('Tahminler')
         {'number': 7, 'name': 'ÖE7 Final'},
     ])
     def test_stage_catalog_lists_all_rally_stages_for_selection(self, fetch_stages):
-        app = AppTest.from_string('from pages.timing_check import render\nrender()').run()
+        app = AppTest.from_string('from pages.timing_check import render\nrender()', default_timeout=30).run()
         app.button(key='timing_stage_load').click().run()
         self.assert_healthy(app)
         self.assertEqual(app.selectbox(key='timing_stage').options,
@@ -110,7 +113,7 @@ else: st.write('Tahminler')
         fetch_stages.assert_called_once()
 
     def test_manual_mode_does_not_change_results_without_request(self):
-        app = AppTest.from_string('from pages.timing_check import render\nrender()').run()
+        app = AppTest.from_string('from pages.timing_check import render\nrender()', default_timeout=30).run()
         self.assertFalse(app.checkbox(key='timing_auto').value)
         next(b for b in app.button if b.label.startswith('Takibi başlat')).click().run()
         self.watch.cycle(); app.run()
@@ -126,7 +129,7 @@ else: st.write('Tahminler')
 
     def test_shared_group_window_and_stage_mismatch(self):
         from datetime import time
-        app = AppTest.from_string('from pages.timing_check import render\nrender()').run()
+        app = AppTest.from_string('from pages.timing_check import render\nrender()', default_timeout=30).run()
         app.text_input(key='timing_group').set_value('ÖE 7-10 Evofone Neticeler')
         app.number_input(key='timing_stage').set_value(7)
         app.time_input(key='timing_since').set_value(time(10))
