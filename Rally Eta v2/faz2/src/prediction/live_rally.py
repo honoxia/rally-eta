@@ -72,14 +72,14 @@ def same_course_estimate(stages, target, driver_name, car_class, *, later_allowe
     """Driver's time on another pass of the course × the class's median pass ratio.
 
     The ratio is target time / other-pass time over same-class drivers with a
-    normal finish in both passes. Returns (seconds, note) or None.
+    normal finish in both passes. Returns (seconds, note, passes) or None.
     """
     key = _course_key(target)
     if not key:
         return None
     target_number = int(target['stage_number'])
     target_times = _driver_seconds(target)
-    estimates, notes = [], []
+    estimates, notes, passes = [], [], []
     for stage in stages:
         number = int(stage['stage_number'])
         if number == target_number or (not later_allowed and number > target_number) or _course_key(stage) != key:
@@ -95,11 +95,12 @@ def same_course_estimate(stages, target, driver_name, car_class, *, later_allowe
             continue
         ratio = median(ratios)
         estimates.append(own * ratio)
+        passes.append({'stage': number, 'own_seconds': own, 'ratio': ratio, 'rival_count': len(ratios)})
         notes.append(f'SS{number} {format_manual_time(own)} × {ratio:.4f} '
                      f'({car_class} ortancası, {len(ratios)} pilot)')
     if not estimates:
         return None
-    return mean(estimates), '; '.join(notes)
+    return mean(estimates), '; '.join(notes), passes
 
 
 def _canonicalize_driver_names(rally_data):
@@ -148,7 +149,7 @@ def estimate_field_for_driver(rally_data, driver_name, target_stage_number, *, a
 
 
 def calculate_rally_tables(rally_data, prediction_service=None, *, retrospective_stage1=False,
-                           all_completed_stages=False, notional_cars=None):
+                           all_completed_stages=False, notional_cars=None, details=None):
     """Return stage -> rows without writing predictions or official decisions.
 
     Roster metadata may come from any stage. Reference times always come from
@@ -157,6 +158,8 @@ def calculate_rally_tables(rally_data, prediction_service=None, *, retrospective
     ``all_completed_stages`` uses every finished stage except the target.
     ``notional_cars`` maps stage number -> door numbers whose published time
     there was hand-entered; those times stay visible but are never references.
+    A ``details`` dict is filled with (stage, driver) -> the results behind that
+    row, as keyword arguments for ``explain_methods``.
     """
     rally_data = _canonicalize_driver_names(rally_data)
     rally = deepcopy(rally_data)
@@ -221,11 +224,15 @@ def calculate_rally_tables(rally_data, prediction_service=None, *, retrospective
             row['Aynı Parkur Hesabı'] = '—'
             if _car_number_key(entrant.get('car_number')) in notional.get(number, set()):
                 row['Açıklama'] = 'Bu etaptaki derece notional işaretli; hiçbir hesapta referans alınmaz. '
+            used = {}  # What this row was calculated from.
+            if details is not None:
+                details[number, name] = used
             course = same_course_estimate(stages, stage, name, row['Sınıf'],
                                           later_allowed=all_completed_stages or retrospective)
             if course:
                 row['Aynı Parkur'] = format_manual_time(course[0])
                 row['Aynı Parkur Hesabı'] = course[1]
+                used.update(course=course, car_class=row['Sınıf'])
             if show_used:
                 row['Kullanılan Etaplar'] = '—'
             field = estimate_field_time(
@@ -234,6 +241,7 @@ def calculate_rally_tables(rally_data, prediction_service=None, *, retrospective
                  and not (retrospective and n <= 1)],
                 course_keys)
             if field:
+                used['field'] = field
                 row.update({
                     'Saha Bazlı': format_manual_time(field.seconds),
                     'Saha Aralığı (%90)': f'{format_manual_time(field.low_seconds)} – '
@@ -246,6 +254,7 @@ def calculate_rally_tables(rally_data, prediction_service=None, *, retrospective
                     rally, name, number, retrospective_stage1=retrospective,
                     all_completed_stages=all_completed_stages)
                 estimate = calculate_manual_stage_estimate(payload['references'], payload['target'], payload['class_name'])
+                used.update(payload=payload, manual=estimate)
                 row.update({
                     'Km Bazlı': format_manual_time(estimate.km_based_prediction_seconds),
                     'Yüzde Bazlı': format_manual_time(estimate.percentage_prediction_seconds),
@@ -270,6 +279,7 @@ def calculate_rally_tables(rally_data, prediction_service=None, *, retrospective
                         geo_features=None, log_prediction=False, lookup_cache=lookup_cache,
                     )
                     row['Baz Tahmin'] = format_manual_time(prediction['predicted_time_seconds'])
+                    used['prediction'] = prediction
                     if row['Durum'] == 'Veri bekleniyor':
                         row['Durum'] = 'Yalnız baz tahmin'
                 except BaselineUnavailable:

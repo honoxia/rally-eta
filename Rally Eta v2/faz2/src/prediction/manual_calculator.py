@@ -93,7 +93,7 @@ def build_manual_payload_from_rally(
             "Hedef etap kilometresini manuel girin."
         )
 
-    target_best = _find_same_class_best_time(target_stage, class_name)
+    target_best, target_best_driver = _find_same_class_best(target_stage, class_name)
     if not target_best:
         raise ValueError(
             f"SS{target_stage_number} için {class_name} sınıfında geçerli best derece henüz yok. "
@@ -112,7 +112,7 @@ def build_manual_payload_from_rally(
             continue
 
         stage_km = _coerce_optional_km(stage.get("stage_length_km"))
-        best_time = _find_same_class_best_time(stage, class_name)
+        best_time, best_driver = _find_same_class_best(stage, class_name)
         driver_time = _find_driver_time(stage, driver_name)
         label = _stage_label(stage)
         if stage_km is None or not best_time or not driver_time:
@@ -124,6 +124,7 @@ def build_manual_payload_from_rally(
                 "label": label,
                 "km": stage_km,
                 "best_time": best_time,
+                "best_driver": best_driver,
                 "driver_time": driver_time,
             }
         )
@@ -147,6 +148,7 @@ def build_manual_payload_from_rally(
             "label": _stage_label(target_stage),
             "km": target_km,
             "best_time": target_best,
+            "best_driver": target_best_driver,
         },
         "skipped_stages": skipped_stages,
     }
@@ -405,8 +407,9 @@ def find_driver_raw_class(
     return ""
 
 
-def _find_same_class_best_time(stage: Mapping[str, Any], class_name: str) -> str:
-    candidates: list[tuple[float, str]] = []
+def _find_same_class_best(stage: Mapping[str, Any], class_name: str) -> tuple[str, str]:
+    """(time text, driver) of the fastest normal finish of the class, or empty texts."""
+    candidates: list[tuple[float, str, str]] = []
     for result in stage.get("results") or []:
         if not is_reference_result(result):
             continue
@@ -417,8 +420,8 @@ def _find_same_class_best_time(stage: Mapping[str, Any], class_name: str) -> str
             seconds = parse_manual_time_input(time_input)
         except ValueError:
             continue
-        candidates.append((seconds, time_input))
-    return min(candidates, default=(0.0, ""), key=lambda item: item[0])[1]
+        candidates.append((seconds, time_input, str(result.get("driver_name") or "").strip()))
+    return min(candidates, default=(0.0, "", ""), key=lambda item: item[0])[1:]
 
 
 def _find_driver_time(stage: Mapping[str, Any], driver_name: str) -> str:

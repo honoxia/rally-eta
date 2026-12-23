@@ -687,6 +687,7 @@ class PredictionService:
             "model_version": "prediction_service_live_v2",
             "stages_analyzed": stages_analyzed,
             "history_rallies": baseline_result["data_points"],
+            "baseline_details": baseline_result["details"],
             "explanation": self._build_simple_explanation(
                 driver_name=driver["driver_name"],
                 stage_name=stage_context["stage_name"],

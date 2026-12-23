@@ -22,6 +22,7 @@ from shared.services import get_prediction_service
 from src.baseline.live_baseline import BaselineUnavailable
 from src.scraper.tosfed_sonuc_scraper import ResultsNotPublishedError
 from shared.ui_components import (
+    render_method_explanations,
     render_page_header,
     render_stat_cards,
     show_html_table,
@@ -37,6 +38,7 @@ _src_path = str(PROJECT_ROOT)
 if _src_path not in sys.path:
     sys.path.insert(0, _src_path)
 
+from src.prediction.method_explanation import explain_manual
 from src.prediction.manual_calculator import (
     ManualCalculationResult,
     build_manual_payload_from_rally,
@@ -749,6 +751,10 @@ def _render_single_prediction():
 
     if stored_result:
         _render_manual_calculation_result(stored_result)
+        st.markdown("#### Hesabın Açıklaması")
+        st.caption("Komisere derece verirken okuyabilirsiniz; metnin sağ üstündeki simgeyle kopyalanır.")
+        render_method_explanations(
+            explain_manual(stored_result, _manual_explanation_payload(stored_result, stored_payload)))
 
 
 def _render_manual_url_import():
@@ -854,7 +860,11 @@ def _render_manual_url_import():
                 _apply_manual_url_payload(payload)
                 calculation_payload = {
                     "class_name": payload["class_name"],
-                    "references": payload["references"],
+                    # Only the form fields: the result is compared with the form on every run.
+                    "references": [
+                        {key: row[key] for key in ("label", "km", "best_time", "driver_time")}
+                        for row in payload["references"]
+                    ],
                     "target": {
                         "km": payload["target"]["km"],
                         "best_time": payload["target"]["best_time"],
@@ -867,6 +877,7 @@ def _render_manual_url_import():
                 )
                 st.session_state["manual_calc_result"] = result
                 st.session_state["manual_calc_payload"] = calculation_payload
+                st.session_state["manual_calc_source"] = {"form": calculation_payload, "payload": payload}
                 st.success(
                     f"{driver_name} / {payload['target']['label']} otomatik hesaplandı. "
                     f"{result.used_stage_count} referans etap kullanıldı."
@@ -896,6 +907,24 @@ def _apply_manual_url_payload(payload):
 
     st.session_state["manual_target_km"] = float(payload["target"]["km"])
     st.session_state["manual_target_best"] = payload["target"]["best_time"]
+
+
+def _manual_explanation_payload(result, stored_payload):
+    """Driver and stage names when the form still holds a fetched rally, else the typed rows."""
+    source = st.session_state.get("manual_calc_source")
+    if source and source["form"] == stored_payload:
+        return source["payload"]
+    ignored = result.ignored_references
+    used = {item.label for item in result.reference_details}
+    return {
+        "driver_name": "Pilot",
+        "class_name": stored_payload["class_name"],
+        "target": {"label": "Hedef etap", **stored_payload["target"]},
+        # Unfinished rows of the form are not part of the calculation at all.
+        "references": [row for row in stored_payload["references"] if row["label"] in used
+                       or any(note.startswith(f"{row['label']}: pilotun") for note in ignored)],
+        "typed": True,
+    }
 
 
 def _render_manual_calculation_result(result: ManualCalculationResult):

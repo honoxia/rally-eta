@@ -809,6 +809,18 @@ def show_html_table(df: pd.DataFrame, max_rows: Optional[int] = None):
         st.caption(f"Ilk {max_rows} kayit gosteriliyor (toplam: {len(df)})")
 
 
+def render_method_explanations(explanations) -> None:
+    """One tab per method: text to read to the steward, then the times it used."""
+    if not explanations:
+        return
+    for tab, item in zip(st.tabs([item.method for item in explanations]), explanations):
+        with tab:
+            st.code(item.text, language=None, wrap_lines=True)
+            for title, rows in item.tables:
+                st.caption(title)
+                st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
+
+
 def show_db_status_sidebar(db_info: dict, kml_count: int = 0):
     """Sidebar icin kisa sistem ozeti goster."""
     db_value = "Hazir" if db_info.get("exists") else "Eksik"

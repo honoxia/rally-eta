@@ -68,8 +68,10 @@ def load_history(conn) -> Dict[str, Any]:
         for driver, ratio in _ratios_to_best_rival(rows):
             drivers[driver].append((rally_id, surface, ratio))
             classes[car_class].append(ratio)
+    names = dict(conn.execute("SELECT CAST(rally_id AS TEXT), MAX(rally_name) FROM stage_results GROUP BY rally_id"))
     return {
         "drivers": dict(drivers),
+        "rally_names": names,
         "class_ratio": {name: median(values) for name, values in classes.items()
                         if len(values) >= MIN_CLASS_RESULTS},
     }
@@ -102,6 +104,11 @@ def driver_history(history: Mapping[str, Any], driver_id: str, rally_id: str, su
         "surface_adj": surface_adj,
         "data_points": len(recent),
         "total_stages": sum(len(by_rally[name]) for name in recent),
+        "rallies": [
+            {"rally_id": name, "name": (history.get("rally_names") or {}).get(name) or "",
+             "stage_count": len(by_rally[name]), "ratio": value, "weight": weight / sum(weights)}
+            for name, value, weight in zip(recent, form, weights)
+        ],
     }
 
 
@@ -138,7 +145,7 @@ def calculate_live_baseline(
     number_of = lambda stage: int(stage.get("stage_number") or 0)
 
     rivals = [
-        seconds
+        (seconds, name)
         for stage in stages if number_of(stage) == int(stage_number)
         for name, seconds in rows_of(stage)
         if name != driver_name
@@ -148,12 +155,18 @@ def calculate_live_baseline(
             f"SS{stage_number} etabını aynı sınıftan bitiren rakip henüz yok; veri bekleniyor."
         )
 
-    current = [
-        ratio
-        for stage in stages if 0 < number_of(stage) < int(stage_number)
-        for name, ratio in _ratios_to_best_rival(rows_of(stage))
-        if name == driver_name
-    ]
+    used_stages = []
+    for stage in stages:
+        if not 0 < number_of(stage) < int(stage_number):
+            continue
+        rows = rows_of(stage)
+        for name, ratio in _ratios_to_best_rival(rows):
+            if name == driver_name:
+                own = next(seconds for driver, seconds in rows if driver == name)
+                rival, rival_seconds = min((row for row in rows if row[0] != name), key=lambda row: row[1])
+                used_stages.append({"stage": number_of(stage), "own_seconds": own, "rival": rival,
+                                    "rival_seconds": rival_seconds, "ratio": ratio})
+    current = [item["ratio"] for item in used_stages]
     past = driver_history(history, driver_id, str(rally_data.get("rally_id") or ""), surface)
     if past is None and not current:
         raise BaselineUnavailable("Pilotun geçmiş yarışı veya bu yarışta önceki derecesi yok.")
@@ -169,7 +182,7 @@ def calculate_live_baseline(
         expected = (weight * expected + len(current) * log(median(current))) / (weight + len(current))
 
     ratio = exp(expected)
-    best = min(rivals)
+    best, best_driver = min(rivals)
     return {
         "class_best_seconds": best,
         "ratio": ratio,
@@ -180,4 +193,14 @@ def calculate_live_baseline(
         "stages_analyzed": len(current),
         "data_points": past["data_points"] if past else 0,
         "total_stages": past["total_stages"] if past else 0,
+        "details": {
+            "best_seconds": best,
+            "best_driver": best_driver,
+            "baseline_ratio": base_ratio,
+            "surface_adj": surface_adj,
+            "current": sorted(used_stages, key=lambda item: item["stage"]),
+            "current_ratio": median(current) if current else None,
+            "current_weight": len(current) / (weight + len(current)),
+            "history": past["rallies"] if past else [],
+        },
     }

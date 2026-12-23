@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import re
 
-import pandas as pd
 import streamlit as st
 
 from shared.config import SURFACE_TYPES, get_db_path
@@ -12,8 +11,8 @@ from shared.services import get_prediction_service
 from shared.race_selection import retain_widgets
 from shared.ui_components import (
     format_surface_label,
+    render_method_explanations,
     render_page_header,
-    show_html_table,
 )
 from src.prediction.manual_calculator import (
     build_manual_payload_from_rally,
@@ -23,6 +22,7 @@ from src.prediction.manual_calculator import (
 )
 from src.baseline.live_baseline import BaselineUnavailable
 from src.prediction.live_rally import FIELD_GRADE_LABELS, estimate_field_for_driver
+from src.prediction.method_explanation import explain_methods
 from src.prediction.operation_decision import save_operation_decision
 from src.scraper.tosfed_sonuc_scraper import ResultsNotPublishedError
 
@@ -174,6 +174,14 @@ def render_decision():
     methods = _render_method_results(calculation)
     if not methods:
         return
+
+    st.markdown("### Hesabın Açıklaması")
+    st.caption("Komisere derece verirken okuyabilirsiniz. Metnin sağ üstündeki simgeyle kopyalanır; "
+               "altındaki tablolar kullanılan dereceleri tek tek gösterir.")
+    render_method_explanations(explain_methods(
+        driver_name, int(target_stage_number), payload=calculation.get("manual_payload"),
+        manual=calculation.get("manual_result"), field=calculation.get("field_result"),
+        prediction=calculation.get("ml_result")))
 
     st.markdown("### 4. Komiser Kararı")
     selected_method = st.radio(
@@ -392,32 +400,11 @@ def _render_method_results(calculation) -> dict:
         used = [item.label for item in manual_result.reference_details]
         st.caption("Km ve yüzde hesabında kullanılan etaplar: " + ", ".join(used))
 
-    payload = calculation.get("manual_payload")
-    if payload:
-        with st.expander("Kullanılan Referans Etaplar", expanded=False):
-            used_labels = (
-                {item.label for item in manual_result.reference_details} if manual_result else None
-            )
-            show_html_table(
-                pd.DataFrame(
-                    [
-                        {
-                            "Etap": row["label"],
-                            "Km": row["km"],
-                            "Sınıf Best": row["best_time"],
-                            "Pilot Süresi": row["driver_time"],
-                            "Durum": "Kullanıldı"
-                            if used_labels is None or row["label"] in used_labels
-                            else "Elendi",
-                        }
-                        for row in payload["references"]
-                    ]
-                )
-            )
-            if manual_result and manual_result.ignored_references:
-                st.caption("Hesaba katılmayanlar: " + " | ".join(manual_result.ignored_references))
-            if payload.get("skipped_stages"):
-                st.caption("Eksik veri nedeniyle atlananlar: " + ", ".join(payload["skipped_stages"]))
+        if manual_result.ignored_references:
+            st.caption("Hesaba katılmayanlar: " + " | ".join(manual_result.ignored_references))
+        skipped = (calculation.get("manual_payload") or {}).get("skipped_stages")
+        if skipped:
+            st.caption("Eksik veri nedeniyle atlananlar: " + ", ".join(skipped))
 
     return methods
 

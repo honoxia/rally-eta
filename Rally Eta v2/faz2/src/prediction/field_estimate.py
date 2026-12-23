@@ -47,6 +47,29 @@ GRADE_LIMITS = ((3.0, "A"), (5.0, "B"), (8.0, "C"))  # 90% half-width in percent
 
 
 @dataclass(frozen=True)
+class FieldRival:
+    """One rival's part in the rival-pairing calculation."""
+    name: Hashable
+    car_class: str
+    target_seconds: float
+    gap_ratio: float        # driver time / rival time over their shared references
+    stage_count: int
+    implied_seconds: float
+    weight: float           # share of the total, 0-1
+
+
+@dataclass(frozen=True)
+class FieldTransfer:
+    """One of the driver's own times in the stage-transfer calculation."""
+    stage: int
+    own_seconds: float
+    factor: float           # target time / this stage's time for the field
+    converted_seconds: float
+    rival_count: int
+    weight: float           # share of the total, 0-1
+
+
+@dataclass(frozen=True)
 class FieldEstimate:
     seconds: float
     low_seconds: float
@@ -61,6 +84,8 @@ class FieldEstimate:
     own_spread: float | None  # driver's stage-to-stage spread (log), None with <2 references
     disagreement: float       # max-min of the three calculations (log)
     sigma: float
+    rivals: tuple[FieldRival, ...] = ()        # heaviest first
+    transfers: tuple[FieldTransfer, ...] = ()  # in stage order
 
 
 def weighted_quantile(values: Sequence[float], weights: Sequence[float], q: float = 0.5) -> float:
@@ -135,15 +160,14 @@ def estimate_field_time(
         return None
 
     # 1. Rival pairing.
-    pair = weighted_quantile(
-        [target_logs[rival] + gaps[rival][0] for rival in rivals],
-        [gaps[rival][2] / (gaps[rival][2] + 1.0) * pace_weight(rival) / (SPREAD_FLOOR + gaps[rival][1])
-         for rival in rivals],
-    )
+    pair_logs = [target_logs[rival] + gaps[rival][0] for rival in rivals]
+    pair_weights = [gaps[rival][2] / (gaps[rival][2] + 1.0) * pace_weight(rival) / (SPREAD_FLOOR + gaps[rival][1])
+                    for rival in rivals]
+    pair = weighted_quantile(pair_logs, pair_weights)
 
     # 2. Stage transfer.
     target_key = (course_keys or {}).get(target)
-    converted, stage_weights = [], []
+    converted, stage_weights, links = [], [], []
     for stage, own_log in own.items():
         linked = [rival for rival in rivals if rival in logs[stage]]
         if not linked:
@@ -151,6 +175,7 @@ def estimate_field_time(
         factor = weighted_quantile([target_logs[rival] - logs[stage][rival] for rival in linked],
                                    [pace_weight(rival) for rival in linked])
         converted.append(own_log + factor)
+        links.append((stage, own_log, factor, len(linked)))
         same_course = target_key is not None and (course_keys or {}).get(stage) == target_key
         stage_weights.append(SAME_COURSE_WEIGHT if same_course else 1.0)
     if not converted:
@@ -172,12 +197,22 @@ def estimate_field_time(
     sigma = band_sigma(own_spread, len(converted), disagreement)
     half = Z_90 * sigma
     half_pct = (exp(half) - 1) * 100
+    pair_total, stage_total = sum(pair_weights), sum(stage_weights)
+    rival_details = sorted(
+        (FieldRival(rival, classes.get(rival) or '', exp(target_logs[rival]), exp(gaps[rival][0]), gaps[rival][2],
+                    exp(value), weight / pair_total)
+         for rival, value, weight in zip(rivals, pair_logs, pair_weights)),
+        key=lambda item: (-item.weight, str(item.name)))
+    transfer_details = [
+        FieldTransfer(stage, exp(own_log), exp(factor), exp(own_log + factor), linked, weight / stage_total)
+        for (stage, own_log, factor, linked), weight in zip(links, stage_weights)]
     return FieldEstimate(
         seconds=exp(middle), low_seconds=exp(middle - half), high_seconds=exp(middle + half),
         half_width_pct=half_pct, grade=grade_for(half_pct),
         pair_seconds=exp(pair), transfer_seconds=exp(transfer), model_seconds=exp(model),
         reference_count=len(converted), rival_count=len(rivals),
         own_spread=own_spread, disagreement=disagreement, sigma=sigma,
+        rivals=tuple(rival_details), transfers=tuple(sorted(transfer_details, key=lambda item: item.stage)),
     )
 
 

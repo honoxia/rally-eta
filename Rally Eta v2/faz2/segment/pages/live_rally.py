@@ -10,9 +10,10 @@ import streamlit as st
 
 from shared.config import get_db_path, get_model_path
 from shared.services import get_prediction_service
-from shared.ui_components import format_surface_label, render_page_header
+from shared.ui_components import format_surface_label, render_method_explanations, render_page_header
 from shared.race_selection import race_picker, retain_widgets
 from src.prediction.live_rally import calculate_rally_tables, sort_stage_rows
+from src.prediction.method_explanation import explain_methods
 from src.scraper.tosfed_sonuc_scraper import TOSFEDSonucScraper
 
 
@@ -65,8 +66,10 @@ def _refresh_race(force=False, source_url=None):
             changed_race = st.session_state.get('race_watch_url') != target_url
             if fingerprint != st.session_state.get('race_watch_fingerprint'):
                 service = get_prediction_service() if snapshot.get('stages') else None
-                tables = calculate_rally_tables(snapshot, service, all_completed_stages=True)
+                details = {}
+                tables = calculate_rally_tables(snapshot, service, all_completed_stages=True, details=details)
                 st.session_state['race_watch_tables'] = tables
+                st.session_state['race_watch_details'] = details
                 st.session_state['race_watch_snapshot'] = snapshot
                 st.session_state['race_watch_service'] = service
                 st.session_state['race_watch_fingerprint'] = fingerprint
@@ -139,16 +142,18 @@ def _render_live_content():
     else:
         notional.pop(selected, None)
     rows = st.session_state.get('race_watch_tables', {}).get(selected, [])
+    details = st.session_state.get('race_watch_details', {})
     if not all_stages or notional:
         fingerprint = ('tables-v1', st.session_state.get('race_watch_fingerprint'), all_stages,
                        tuple(sorted((number, tuple(sorted(cars))) for number, cars in notional.items())))
         cached = st.session_state.get('race_watch_variant_cache')
         if not cached or cached['fingerprint'] != fingerprint:
-            cached = {'fingerprint': fingerprint, 'tables': calculate_rally_tables(
+            details = {}
+            cached = {'fingerprint': fingerprint, 'details': details, 'tables': calculate_rally_tables(
                 snapshot, st.session_state.get('race_watch_service'),
-                all_completed_stages=all_stages, notional_cars=notional)}
+                all_completed_stages=all_stages, notional_cars=notional, details=details)}
             st.session_state['race_watch_variant_cache'] = cached
-        rows = cached['tables'].get(selected, [])
+        rows, details = cached['tables'].get(selected, []), cached['details']
     retrospective = False
     if not all_stages and selected == 1:
         # Streamlit drops a hidden widget's value; keep the choice in a plain key.
@@ -162,10 +167,11 @@ def _render_live_content():
         fingerprint = ('ss1-retro-v1', st.session_state.get('race_watch_fingerprint'), str(sorted(notional.items())))
         cached = st.session_state.get('race_watch_retro_cache')
         if not cached or cached['fingerprint'] != fingerprint:
-            cached = {'fingerprint': fingerprint, 'rows': calculate_rally_tables(
-                snapshot, retrospective_stage1=True, notional_cars=notional).get(1, [])}
+            details = {}
+            cached = {'fingerprint': fingerprint, 'details': details, 'rows': calculate_rally_tables(
+                snapshot, retrospective_stage1=True, notional_cars=notional, details=details).get(1, [])}
             st.session_state['race_watch_retro_cache'] = cached
-        rows = cached['rows']
+        rows, details = cached['rows'], cached['details']
         st.info('Geriye dönük SS1 hesabı açık. Pilotun SS1 sonrasındaki ilk 6 geçerli referans etabı '
                 'km ve yüzde hesabında kullanılır; kullanılan etaplar tabloda gösterilir. '
                 'SS1’de aynı sınıftan gerçek bir finiş gerekir. Süper ralli süreleri dışarıda kalır. '
@@ -199,6 +205,19 @@ def _render_live_content():
         'Bu tablo güncel veriye göre yeniden hesaplanır; etap öncesinde sabitlenmiş tahmin veya resmi karar değildir.'
     )
     frame = pd.DataFrame(rows)
-    st.dataframe(frame, hide_index=True, use_container_width=True)
+    st.caption('Bir derecenin nasıl ve hangi derecelerden hesaplandığını görmek için pilotun satırını '
+               'soldaki kutudan işaretleyin.')
+    # The sort order is part of the key: a selection is a row position.
+    event = st.dataframe(frame, hide_index=True, use_container_width=True, on_select='rerun',
+                         selection_mode='single-row', key=f'race_watch_table_{selected}_{order}')
+    picked_rows = [index for index in event.selection.rows if index < len(rows)]
+    if picked_rows:
+        pilot = rows[picked_rows[0]]['Pilot']
+        st.markdown(f'#### Hesabın Açıklaması · SS{selected}')
+        explanations = explain_methods(pilot, selected, **details.get((selected, pilot), {}))
+        if explanations:
+            render_method_explanations(explanations)
+        else:
+            st.info(f'{pilot} için bu etapta hesaplanmış derece yok.')
     st.download_button('Bu Etabı CSV İndir', frame.to_csv(index=False).encode('utf-8-sig'),
                        file_name=f"yaris_{snapshot['rally_id']}_ss{selected}{'_geriye_donuk' if retrospective else ''}.csv", mime='text/csv')
